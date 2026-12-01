@@ -16,6 +16,8 @@
 #include <Messages/TradeRequest.h>
 #include <Messages/ReviveRequest.h>
 #include <Messages/NotifyRevive.h>
+#include <Messages/BloodlineRequest.h>
+#include <Messages/NotifyBloodline.h>
 #include <Messages/NotifyTrade.h>
 #include <Messages/NotifySetWaypoint.h>
 #include <Messages/NotifyRemoveWaypoint.h>
@@ -868,6 +870,79 @@ TEST_CASE("Revive messages", "[encoding.packets]")
         recvMessage.DeserializeRaw(reader);
         REQUIRE(sendMessage == recvMessage);
     }
+}
+
+TEST_CASE("Bloodline messages", "[encoding.packets]")
+{
+    {
+        Buffer buff(100);
+        BloodlineRequest sendMessage, recvMessage;
+        sendMessage.Action = BloodlineAction::Decline;
+        sendMessage.PlayerId = 4097;
+        sendMessage.Gift = BloodGift::VampireLordBite;
+        sendMessage.State = Bloodline::VampireLord;
+        sendMessage.Reason = BloodlineCloseReason::TooFar;
+        sendMessage.Form = BloodForm::Werewolf;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+    }
+    {
+        Buffer buff(100);
+        NotifyBloodline sendMessage, recvMessage;
+        sendMessage.Event = BloodlineEvent::Granted;
+        sendMessage.PlayerId = 7;
+        sendMessage.Gift = BloodGift::WerewolfBlood;
+        sendMessage.State = Bloodline::Werewolf;
+        sendMessage.Reason = BloodlineCloseReason::Completed;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+    }
+    {
+        Buffer buff(100);
+        NotifyBloodline sendMessage, recvMessage;
+        sendMessage.Event = BloodlineEvent::Feed;
+        sendMessage.PlayerId = 3;
+        sendMessage.TargetId = 70000;
+        sendMessage.Gift = BloodGift::VampireBite;
+        sendMessage.Form = BloodForm::VampireLord;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+        REQUIRE(recvMessage.TargetId == 70000);
+    }
+}
+
+TEST_CASE("Bloodline gift rules", "[encoding.bloodline]")
+{
+    // Regular vampires and Vampire Lords are kept apart.
+    REQUIRE(CanGiveBloodGift(Bloodline::Vampire, BloodGift::VampireBite));
+    REQUIRE_FALSE(CanGiveBloodGift(Bloodline::Vampire, BloodGift::VampireLordBite));
+    REQUIRE(CanGiveBloodGift(Bloodline::VampireLord, BloodGift::VampireLordBite));
+    REQUIRE(CanGiveBloodGift(Bloodline::VampireLord, BloodGift::VampireBite));
+    REQUIRE(CanGiveBloodGift(Bloodline::Werewolf, BloodGift::WerewolfBlood));
+    REQUIRE_FALSE(CanGiveBloodGift(Bloodline::None, BloodGift::VampireBite));
+    REQUIRE_FALSE(CanGiveBloodGift(Bloodline::Vampire, BloodGift::WerewolfBlood));
+
+    REQUIRE(CanReceiveBloodGift(Bloodline::None, BloodGift::VampireBite));
+    REQUIRE_FALSE(CanReceiveBloodGift(Bloodline::Werewolf, BloodGift::VampireBite));
+    REQUIRE(CanReceiveBloodGift(Bloodline::Vampire, BloodGift::VampireLordBite));
+    REQUIRE_FALSE(CanReceiveBloodGift(Bloodline::VampireLord, BloodGift::VampireLordBite));
+    REQUIRE_FALSE(CanReceiveBloodGift(Bloodline::Vampire, BloodGift::WerewolfBlood));
+    REQUIRE_FALSE(CanReceiveBloodGift(Bloodline::Werewolf, BloodGift::WerewolfBlood));
 }
 
 TEST_CASE("Map marker messages", "[encoding.packets]")

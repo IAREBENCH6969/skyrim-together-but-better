@@ -18,6 +18,7 @@ import {
 } from '../../services/setting.service';
 import { Sound, SoundService } from '../../services/sound.service';
 import { TradeService } from '../../services/trade.service';
+import { BloodlineService } from '../../services/bloodline.service';
 import { UiRepository } from '../../store/ui.repository';
 import { ChatComponent } from '../chat/chat.component';
 import { GroupComponent } from '../group/group.component';
@@ -67,6 +68,8 @@ export class RootComponent implements OnInit {
     private readonly settingService: SettingService,
     // Created here so trade invitations are heard from the start.
     private readonly tradeService: TradeService,
+    // Likewise for requests to share a vampire's bite or a werewolf's blood.
+    private readonly bloodlineService: BloodlineService,
     public readonly overlay: Overlay, // used for mockup
   ) {
     this.translocoService.setActiveLang(

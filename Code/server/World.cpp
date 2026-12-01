@@ -17,6 +17,7 @@
 #include <Services/MapService.h>
 #include <Services/TradeService.h>
 #include <Services/ReviveService.h>
+#include <Services/BloodlineService.h>
 
 #include <es_loader/ESLoader.h>
 
@@ -41,6 +42,7 @@ World::World()
     ctx().emplace<MapService>(*this, m_dispatcher);
     ctx().emplace<TradeService>(*this, m_dispatcher);
     ctx().emplace<ReviveService>(*this, m_dispatcher);
+    ctx().emplace<BloodlineService>(*this, m_dispatcher);
 
     ESLoader::ESLoader loader;
     // emplace loaded mods into modscomponent.

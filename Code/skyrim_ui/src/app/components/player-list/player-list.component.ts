@@ -5,6 +5,8 @@ import { ClientService } from 'src/app/services/client.service';
 import { GroupService } from 'src/app/services/group.service';
 import { PlayerListService } from 'src/app/services/player-list.service';
 import { TradeService } from 'src/app/services/trade.service';
+import { BloodlineService } from 'src/app/services/bloodline.service';
+import { BloodGift, canReceive, giftsOf } from '../../models/bloodline';
 import { Player } from '../../models/player';
 
 @Component({
@@ -19,12 +21,19 @@ export class PlayerListComponent {
   playerListLength$: Observable<number>;
   isPartyLeader$: Observable<boolean>;
   isTrading$: Observable<boolean>;
+  readonly giftLabels: Record<BloodGift, string> = {
+    [BloodGift.VampireBite]: 'COMPONENT.PARTY_LIST.ASK_BITE',
+    [BloodGift.VampireLordBite]: 'COMPONENT.PARTY_LIST.ASK_LORD_BITE',
+    [BloodGift.WerewolfBlood]: 'COMPONENT.PARTY_LIST.ASK_BLOOD',
+  };
+  private readonly giftsByPlayer = new Map<number, Observable<BloodGift[]>>();
 
   constructor(
     private readonly playerListService: PlayerListService,
     private readonly clientService: ClientService,
     private readonly groupService: GroupService,
     private readonly tradeService: TradeService,
+    private readonly bloodlineService: BloodlineService,
   ) {
     this.isTrading$ = this.tradeService.session.pipe(map(s => !!s));
     this.playerList$ = combineLatest([
@@ -66,5 +75,26 @@ export class PlayerListComponent {
 
   public sendTradeInvite(playerId: number) {
     this.tradeService.invite(playerId);
+  }
+
+  /** What this player can give us that we can take: a vampire's bite, a Vampire Lord's bite, a werewolf's blood. */
+  public giftsOf(playerId: number): Observable<BloodGift[]> {
+    let gifts = this.giftsByPlayer.get(playerId);
+    if (!gifts) {
+      gifts = combineLatest([
+        this.bloodlineService.players,
+        this.bloodlineService.self,
+      ]).pipe(
+        map(([players, self]) =>
+          giftsOf(players[playerId]).filter(gift => canReceive(self, gift)),
+        ),
+      );
+      this.giftsByPlayer.set(playerId, gifts);
+    }
+    return gifts;
+  }
+
+  public askForGift(playerId: number, gift: BloodGift) {
+    this.bloodlineService.ask(playerId, gift);
   }
 }

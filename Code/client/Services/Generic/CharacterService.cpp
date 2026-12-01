@@ -18,6 +18,7 @@
 #include <BranchInfo.h>
 #include <Components.h>
 
+#include <Games/Animation/PairedAnimation.h>
 #include <Systems/InterpolationSystem.h>
 #include <Systems/AnimationSystem.h>
 #include <Systems/CacheSystem.h>
@@ -985,6 +986,9 @@ void CharacterService::OnBeastFormChange(const BeastFormChangeEvent& acEvent) co
     auto view = m_world.view<FormIdComponent>();
 
     const auto it = std::find_if(view.begin(), view.end(), [view](auto entity) { return view.get<FormIdComponent>(entity).Id == 0x14; });
+    // Not connected (or not spawned on the server yet): nobody has a copy to update.
+    if (it == view.end())
+        return;
 
     std::optional<uint32_t> serverIdRes = Utils::GetServerId(*it);
     if (!serverIdRes.has_value())
@@ -1958,6 +1962,10 @@ void CharacterService::RunRemoteUpdates() noexcept
             pActor = Cast<Actor>(pForm);
         }
 
+        // In a paired idle the game moves the actor itself, see PairedAnimation.
+        if (pActor && PairedAnimation::IsPlaying(pActor->formID))
+            continue;
+
         InterpolationSystem::Update(pActor, interpolationComponent, cNow);
     }
 
@@ -1970,7 +1978,7 @@ void CharacterService::RunRemoteUpdates() noexcept
 
         auto* pForm = TESForm::GetById(formIdComponent.Id);
         auto* pActor = Cast<Actor>(pForm);
-        if (!pActor)
+        if (!pActor || PairedAnimation::IsPlaying(pActor->formID))
             continue;
 
         // Actions run on the clock the interpolation pass above just advanced, so the body and its animations stay in step

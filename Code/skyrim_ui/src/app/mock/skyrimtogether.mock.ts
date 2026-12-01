@@ -277,6 +277,25 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
     }
   }
 
+  // --- Bloodlines (mock giver: accepts after a short delay) ---
+  bloodlineAsk(playerId: number, gift: number): void {}
+
+  bloodlineAccept(askerId: number): void {
+    this.emit('bloodlineClosed', 0, askerId, 0);
+  }
+
+  bloodlineDecline(askerId: number): void {}
+
+  bloodlineCancel(): void {}
+
+  /** Browser preview: makes a player a vampire (1), Vampire Lord (2) or werewolf (3), then has them ask us. */
+  mockBloodline(playerId: number, bloodline = 2, askGift = -1) {
+    this.emit('bloodlineState', playerId, bloodline);
+    if (askGift >= 0) {
+      this.emit('bloodlineAsked', playerId, askGift);
+    }
+  }
+
   mockTradeInvite(playerId: number) {
     this.emit('tradeInvited', playerId);
   }

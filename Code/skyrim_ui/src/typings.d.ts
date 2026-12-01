@@ -253,6 +253,20 @@ interface SkyrimTogether {
 
   off(event: 'reviveDowned' | 'reviveUp', callback?: (...args: any[]) => void): void;
 
+  /** The local player's bloodline changed (0 none, 1 vampire, 2 Vampire Lord, 3 werewolf). */
+  on(event: 'bloodlineSelf', callback: (bloodline: number) => void): void;
+
+  /** Another player's bloodline. */
+  on(event: 'bloodlineState', callback: (playerId: number, bloodline: number) => void): void;
+
+  /** A player asks us for a gift (0 vampire's bite, 1 Vampire Lord's bite, 2 werewolf's blood). */
+  on(event: 'bloodlineAsked', callback: (playerId: number, gift: number) => void): void;
+
+  /** A request between us and a player ended (see BloodlineCloseReason). */
+  on(event: 'bloodlineClosed', callback: (reason: number, playerId: number, gift: number) => void): void;
+
+  off(event: 'bloodlineSelf' | 'bloodlineState' | 'bloodlineAsked' | 'bloodlineClosed', callback?: (...args: any[]) => void): void;
+
   /** Remove listener from when the application is first initialized. */
   off(event: 'init', callback?: SkyrimTogetherTypes.InitCallback): void;
 
@@ -494,4 +508,16 @@ interface SkyrimTogether {
 
   /** Accept (or stop accepting) the current offers. */
   tradeSetReady(ready: boolean): void;
+
+  /** Ask a vampire, Vampire Lord or werewolf player for their bite or blood (see BloodGift). */
+  bloodlineAsk(playerId: number, gift: number): void;
+
+  /** Give the player who asked us what they asked for. */
+  bloodlineAccept(askerId: number): void;
+
+  /** Turn down the player who asked us. */
+  bloodlineDecline(askerId: number): void;
+
+  /** Withdraw our own request. */
+  bloodlineCancel(): void;
 }

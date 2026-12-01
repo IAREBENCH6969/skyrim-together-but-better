@@ -75,7 +75,10 @@
         "LOCATION": "Location"
       },
       "INVITE": "Invite",
-      "TRADE": "Trade"
+      "TRADE": "Trade",
+      "ASK_BITE": "Ask for bite",
+      "ASK_LORD_BITE": "Ask for Lord's bite",
+      "ASK_BLOOD": "Ask for blood"
     },
     "PLAYER_MANAGER": {
       "PLAYER_LIST": "Player List",
@@ -237,6 +240,11 @@
       "DISCONNECTED": "{{name}} left, the trade was cancelled",
       "FAILED": "The trade with {{name}} failed; anything you gave was returned",
       "EXPIRED": "The trade request with {{name}} expired"
+    },
+    "BLOODLINE": {
+      "ASKED_BITE": "{{from}} asks you to bite them and pass on your vampirism",
+      "ASKED_LORD_BITE": "{{from}} asks for the bite of a Vampire Lord",
+      "ASKED_BLOOD": "{{from}} asks to drink your werewolf blood"
     }
   }
 }

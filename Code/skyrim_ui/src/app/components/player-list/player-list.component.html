@@ -37,6 +37,14 @@
               >
                 {{ 'COMPONENT.PARTY_LIST.TRADE' | transloco }}
               </button>
+              @for (gift of giftsOf(player.id) | async; track gift) {
+                <button
+                  class="user-action-button"
+                  (click)="askForGift(player.id, gift)"
+                >
+                  {{ giftLabels[gift] | transloco }}
+                </button>
+              }
             </td>
           </tr>
         }

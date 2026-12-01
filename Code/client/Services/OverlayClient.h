@@ -29,6 +29,7 @@ private:
     void ProcessSetTimeCommand(CefRefPtr<CefListValue> aEventArgs);
     void ProcessTeleportMessage(CefRefPtr<CefListValue> aEventArgs);
     void ProcessTradeMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs);
+    void ProcessBloodlineMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs);
     void ProcessToggleDebugUI();
     void ProcessOpenPlayGuide();
     void SetUIVisible(bool aVisible) noexcept;

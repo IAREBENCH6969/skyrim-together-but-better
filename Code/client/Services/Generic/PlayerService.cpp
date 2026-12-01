@@ -407,7 +407,9 @@ void PlayerService::RunBeastFormDetection() const noexcept
     if (pPlayer->race->formID == lastRaceFormID)
         return;
 
-    if (pPlayer->race->formID == 0x200283A || pPlayer->race->formID == 0xCDD84)
+    // Any race change, not only into a beast form: turning back, becoming a vampire or setrace change the body too, and
+    // the other players' copies only pick it up when they respawn with the new appearance.
+    if (lastRaceFormID != 0)
         m_world.GetDispatcher().trigger(BeastFormChangeEvent());
 
     lastRaceFormID = pPlayer->race->formID;

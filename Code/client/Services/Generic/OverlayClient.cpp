@@ -78,6 +78,8 @@ bool OverlayClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefR
         }
         else if (eventName.starts_with("trade"))
             ProcessTradeMessage(eventName, eventArgs);
+        else if (eventName.starts_with("bloodline"))
+            ProcessBloodlineMessage(eventName, eventArgs);
         else if (eventName == "teleportToPlayer")
             ProcessTeleportMessage(eventArgs);
         else if (eventName == "toggleDebugUI")
@@ -170,6 +172,27 @@ void OverlayClient::ProcessTradeMessage(const std::string& acEventName, CefRefPt
             trade.SetOfferCount(cFirst, cSecond);
         else if (acEventName == "tradeSetReady")
             trade.SetReady(cFlag);
+    });
+}
+
+void OverlayClient::ProcessBloodlineMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs)
+{
+    const int cPlayerId = aEventArgs->GetSize() > 0 ? aEventArgs->GetInt(0) : 0;
+    const int cGift = aEventArgs->GetSize() > 1 ? aEventArgs->GetInt(1) : 0;
+    if (cGift < 0 || cGift >= static_cast<int>(BloodGift::Count))
+        return;
+
+    // The bloodline service reads the player's spells and race and talks to the network, so run on the game thread.
+    World::Get().GetRunner().Queue([acEventName, cPlayerId, cGift]() {
+        auto& bloodline = World::Get().GetBloodlineService();
+        if (acEventName == "bloodlineAsk")
+            bloodline.Ask(cPlayerId, static_cast<BloodGift>(cGift));
+        else if (acEventName == "bloodlineAccept")
+            bloodline.Accept(cPlayerId);
+        else if (acEventName == "bloodlineDecline")
+            bloodline.Decline(cPlayerId);
+        else if (acEventName == "bloodlineCancel")
+            bloodline.Cancel();
     });
 }
 

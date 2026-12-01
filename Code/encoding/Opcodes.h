@@ -57,6 +57,7 @@ enum ClientOpcode : unsigned char
     kRequestActionEvents,
     kTradeRequest,
     kReviveRequest,
+    kBloodlineRequest,
     kClientOpcodeMax
 };
 
@@ -121,5 +122,6 @@ enum ServerOpcode : unsigned char
     kNotifyTrade,
     kNotifyRevive,
     kNotifyPlayerPositions,
+    kNotifyBloodline,
     kServerOpcodeMax
 };

@@ -8,6 +8,7 @@
 #include <Structs/ActionEvent.h>
 
 #include <Games/Animation/ActorMediator.h>
+#include <Games/Animation/PairedAnimation.h>
 #include <Games/Animation/TESActionData.h>
 
 #include <Misc/BSFixedString.h>
@@ -20,10 +21,34 @@ static TPerformAction* RealPerformAction;
 // TODO: make scoped override
 thread_local bool g_forceAnimation = false;
 
+namespace
+{
+uint32_t s_pairedFormIds[2]{};
+std::chrono::steady_clock::time_point s_pairedEnd{};
+} // namespace
+
+void PairedAnimation::Start(uint32_t aFirstFormId, uint32_t aSecondFormId, std::chrono::milliseconds aDuration) noexcept
+{
+    s_pairedFormIds[0] = aFirstFormId;
+    s_pairedFormIds[1] = aSecondFormId;
+    s_pairedEnd = std::chrono::steady_clock::now() + aDuration;
+}
+
+bool PairedAnimation::IsPlaying(uint32_t aFormId) noexcept
+{
+    if (aFormId == 0 || std::chrono::steady_clock::now() >= s_pairedEnd)
+        return false;
+    return aFormId == s_pairedFormIds[0] || aFormId == s_pairedFormIds[1];
+}
+
 uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apAction)
 {
     auto pActor = apAction->actor;
     const auto pExtension = pActor->GetExtension();
+
+    // The engine drives both halves of a paired idle itself; each client plays it, so it isn't sent to the others.
+    if (PairedAnimation::IsPlaying(pActor->formID) || (apAction->target && PairedAnimation::IsPlaying(apAction->target->formID)))
+        return TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
 
     if (!pExtension->IsRemote() || g_forceAnimation)
     {

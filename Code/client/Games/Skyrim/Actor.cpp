@@ -1,3 +1,4 @@
+#include <Games/Animation/PairedAnimation.h>
 #include <Games/References.h>
 #include <Games/Skyrim/EquipManager.h>
 #include <AI/AIProcess.h>
@@ -902,7 +903,8 @@ char TP_MAKE_THISCALL(HookSetPosition, Actor, NiPoint3& aPosition)
     const auto pExtension = apThis ? apThis->GetExtension() : nullptr;
     const auto bIsRemote = pExtension && pExtension->IsRemote();
 
-    if (bIsRemote && !ScopedReferencesOverride::IsOverriden())
+    // A paired idle moves both actors into place, see PairedAnimation.
+    if (bIsRemote && !ScopedReferencesOverride::IsOverriden() && !PairedAnimation::IsPlaying(apThis->formID))
         return 1;
 
     // Don't interfere with non actor references, or the player, or if we are calling our self
@@ -1238,8 +1240,8 @@ void Actor::SpeakSound(const char* pFile)
 
 char TP_MAKE_THISCALL(HookActorProcess, Actor, float aDeltaTime)
 {
-    // Suppress local movement for remote actors, but preserve controller timing.
-    if (apThis->GetExtension()->IsRemote())
+    // Suppress local movement for remote actors, but preserve controller timing. In a paired idle the game moves them.
+    if (apThis->GetExtension()->IsRemote() && !PairedAnimation::IsPlaying(apThis->formID))
     {
         if (apThis->currentProcess)
         {
