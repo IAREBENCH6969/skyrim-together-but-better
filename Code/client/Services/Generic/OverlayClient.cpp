@@ -91,6 +91,8 @@ bool OverlayClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefR
         }
         else if (eventName.starts_with("trade"))
             ProcessTradeMessage(eventName, eventArgs);
+        else if (eventName.starts_with("fastTravel"))
+            ProcessFastTravelMessage(eventName, eventArgs);
         else if (eventName.starts_with("bloodline"))
             ProcessBloodlineMessage(eventName, eventArgs);
         else if (eventName == "teleportToPlayer")
@@ -206,6 +208,20 @@ void OverlayClient::ProcessBloodlineMessage(const std::string& acEventName, CefR
             bloodline.Decline(cPlayerId);
         else if (acEventName == "bloodlineCancel")
             bloodline.Cancel();
+    });
+}
+
+void OverlayClient::ProcessFastTravelMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs)
+{
+    const uint32_t cPlayerId = aEventArgs->GetSize() > 0 ? static_cast<uint32_t>(aEventArgs->GetInt(0)) : 0;
+
+    // Joining sends a teleport request and reads the player's state, so run on the game thread.
+    World::Get().GetRunner().Queue([acEventName, cPlayerId]() {
+        auto& fastTravel = World::Get().GetFastTravelService();
+        if (acEventName == "fastTravelJoin")
+            fastTravel.Join(cPlayerId);
+        else if (acEventName == "fastTravelDecline")
+            fastTravel.Decline(cPlayerId);
     });
 }
 

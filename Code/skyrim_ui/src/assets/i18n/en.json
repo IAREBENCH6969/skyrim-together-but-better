@@ -245,6 +245,10 @@
       "ASKED_BITE": "{{from}} asks you to bite them and pass on your vampirism",
       "ASKED_LORD_BITE": "{{from}} asks for the bite of a Vampire Lord",
       "ASKED_BLOOD": "{{from}} asks to drink your werewolf blood"
+    },
+    "FAST_TRAVEL": {
+      "INVITE": "{{from}} fast traveled to {{place}}. Join them?",
+      "JOIN": "Join"
     }
   }
 }

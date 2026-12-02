@@ -296,6 +296,20 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
     }
   }
 
+  // --- Group fast travel ---
+  fastTravelJoin(playerId: number): void {
+    this.emit('fastTravelClosed', playerId, 'joined');
+  }
+
+  fastTravelDecline(playerId: number): void {
+    this.emit('fastTravelClosed', playerId, 'declined');
+  }
+
+  /** Browser preview: a party member fast traveled. */
+  mockFastTravel(playerId: number, name = 'Lydia', destination = 'Whiterun') {
+    this.emit('fastTravelInvite', playerId, name, destination);
+  }
+
   mockTradeInvite(playerId: number) {
     this.emit('tradeInvited', playerId);
   }

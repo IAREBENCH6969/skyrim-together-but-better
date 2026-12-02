@@ -1,0 +1,18 @@
+#include <Messages/NotifyFastTravel.h>
+#include <TiltedCore/Serialization.hpp>
+
+void NotifyFastTravel::SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
+{
+    Serialization::WriteVarInt(aWriter, PlayerId);
+    Serialization::WriteString(aWriter, Username);
+    Serialization::WriteString(aWriter, Destination);
+}
+
+void NotifyFastTravel::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReader) noexcept
+{
+    ServerMessage::DeserializeRaw(aReader);
+
+    PlayerId = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
+    Username = Serialization::ReadString(aReader);
+    Destination = Serialization::ReadString(aReader);
+}

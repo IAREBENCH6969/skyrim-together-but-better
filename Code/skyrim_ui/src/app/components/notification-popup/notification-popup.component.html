@@ -18,7 +18,7 @@
     @if (notification.actions?.length) {
       <div class="actions">
         @for (action of notification.actions; track action) {
-          <button (click)="action.callback()">
+          <button (click)="clickAction(action, $event)">
             {{ t(action.nameKey) }}
           </button>
         }

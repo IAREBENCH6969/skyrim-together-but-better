@@ -38,6 +38,11 @@ export class NotificationPopupContainerComponent implements OnInit {
       .subscribe((notification: PopupNotification) => {
         this.create(notification);
       });
+    this.popupNotificationService.messageRemoved$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe((id: string) => {
+        this.removeById(id);
+      });
     this.popupNotificationService.messagesCleared$
       .pipe(takeUntil(this.destroy$))
       .subscribe(() => {
@@ -56,6 +61,14 @@ export class NotificationPopupContainerComponent implements OnInit {
     this.notifications = [...this.notifications];
 
     this.cdr.detectChanges();
+  }
+
+  removeById(id: string) {
+    const remaining = this.notifications.filter(n => n.id !== id);
+    if (remaining.length !== this.notifications.length) {
+      this.notifications = remaining;
+      this.cdr.detectChanges();
+    }
   }
 
   removeAll() {

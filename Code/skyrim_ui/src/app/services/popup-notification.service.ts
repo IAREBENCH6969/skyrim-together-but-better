@@ -13,6 +13,8 @@ import { Sound, SoundService } from './sound.service';
 export class PopupNotificationService {
   private message = new Subject<PopupNotification>();
   public message$ = this.message.asObservable();
+  private messageRemoved = new Subject<string>();
+  public messageRemoved$ = this.messageRemoved.asObservable();
   private messagesCleared = new Subject<void>();
   public messagesCleared$ = this.messagesCleared.asObservable();
 
@@ -59,6 +61,11 @@ export class PopupNotificationService {
         },
       ],
     });
+  }
+
+  /** Removes the popup that was added with this id, if it's still shown. */
+  public removeMessage(id: string) {
+    this.messageRemoved.next(id);
   }
 
   public clearMessages() {

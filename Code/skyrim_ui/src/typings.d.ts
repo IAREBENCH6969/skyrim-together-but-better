@@ -267,6 +267,14 @@ interface SkyrimTogether {
 
   off(event: 'bloodlineSelf' | 'bloodlineState' | 'bloodlineAsked' | 'bloodlineClosed', callback?: (...args: any[]) => void): void;
 
+  /** A party member fast traveled: offer to join them. */
+  on(event: 'fastTravelInvite', callback: (playerId: number, name: string, destination: string) => void): void;
+
+  /** The offer to join that player ended ('joined', 'declined', 'expired', 'replaced' or 'disconnected'): drop its popup. */
+  on(event: 'fastTravelClosed', callback: (playerId: number, reason: string) => void): void;
+
+  off(event: 'fastTravelInvite' | 'fastTravelClosed', callback?: (...args: any[]) => void): void;
+
   /** Remove listener from when the application is first initialized. */
   off(event: 'init', callback?: SkyrimTogetherTypes.InitCallback): void;
 
@@ -520,4 +528,10 @@ interface SkyrimTogether {
 
   /** Withdraw our own request. */
   bloodlineCancel(): void;
+
+  /** Join the party member who fast traveled (teleports to them). */
+  fastTravelJoin(playerId: number): void;
+
+  /** Stay here. */
+  fastTravelDecline(playerId: number): void;
 }

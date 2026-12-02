@@ -7,7 +7,10 @@ import {
   Output,
   ChangeDetectionStrategy,
 } from '@angular/core';
-import { PopupNotification } from '../../models/popup-notification';
+import {
+  PopupNotifactionAction,
+  PopupNotification,
+} from '../../models/popup-notification';
 import { DestroyService } from '../../services/destroy.service';
 
 @Component({
@@ -40,14 +43,14 @@ export class NotificationPopupComponent implements OnInit, OnDestroy {
   }
 
   onEnter() {
-    if (this.eraseTTL !== 0) {
+    if (this.eraseTTL !== 0 && !this.notification.keepOnClick) {
       this.eraseTTL -= Date.now() - this.eraseTimingStart!;
       this.stopTimer();
     }
   }
 
   onLeave() {
-    if (this.eraseTTL !== 0) {
+    if (this.eraseTTL !== 0 && !this.notification.keepOnClick) {
       this.startTimer();
     }
   }
@@ -66,6 +69,16 @@ export class NotificationPopupComponent implements OnInit, OnDestroy {
   }
 
   async clickNotification() {
-    this.remove.emit(true);
+    if (!this.notification.keepOnClick) {
+      this.remove.emit(true);
+    }
+  }
+
+  clickAction(action: PopupNotifactionAction, event: MouseEvent) {
+    action.callback();
+    if (this.notification.keepOnClick) {
+      // The sender removes the popup once the answer took effect (a refused answer leaves the question open).
+      event.stopPropagation();
+    }
   }
 }

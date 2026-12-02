@@ -20,6 +20,8 @@
 #include <Messages/NotifyBloodline.h>
 #include <Messages/RideRequest.h>
 #include <Messages/NotifyRide.h>
+#include <Messages/FastTravelRequest.h>
+#include <Messages/NotifyFastTravel.h>
 #include <Messages/NotifyTrade.h>
 #include <Messages/NotifySetWaypoint.h>
 #include <Messages/NotifyRemoveWaypoint.h>
@@ -959,6 +961,42 @@ TEST_CASE("Ride messages", "[encoding.packets]")
         recvMessage.DeserializeRaw(reader);
         REQUIRE(sendMessage == recvMessage);
         REQUIRE(recvMessage.DriverId == 70000);
+    }
+}
+
+TEST_CASE("Fast travel messages", "[encoding.packets]")
+{
+    {
+        Buffer buff(200);
+        FastTravelRequest sendMessage, recvMessage;
+        sendMessage.Destination = "Whiterun";
+        sendMessage.Position.x = 19407.f;
+        sendMessage.Position.y = -14996.f;
+        sendMessage.Position.z = -4642.f;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+        REQUIRE(recvMessage.Destination == "Whiterun");
+    }
+    {
+        Buffer buff(200);
+        NotifyFastTravel sendMessage, recvMessage;
+        sendMessage.PlayerId = 70000;
+        sendMessage.Username = "Lydia";
+        sendMessage.Destination = "Dragon Bridge";
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+        REQUIRE(recvMessage.PlayerId == 70000);
+        REQUIRE(recvMessage.Username == "Lydia");
     }
 }
 

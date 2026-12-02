@@ -59,6 +59,7 @@ enum ClientOpcode : unsigned char
     kReviveRequest,
     kBloodlineRequest,
     kRideRequest,
+    kFastTravelRequest,
     kClientOpcodeMax
 };
 
@@ -125,5 +126,6 @@ enum ServerOpcode : unsigned char
     kNotifyPlayerPositions,
     kNotifyBloodline,
     kNotifyRide,
+    kNotifyFastTravel,
     kServerOpcodeMax
 };
