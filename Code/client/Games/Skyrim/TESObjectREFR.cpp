@@ -1074,6 +1074,10 @@ bool TP_MAKE_THISCALL(HookActivate, TESObjectREFR, TESObjectREFR* apActivator, u
 {
     Actor* pActivator = Cast<Actor>(apActivator);
 
+    // Climbing on behind another player's horse, or anything at all while sitting behind them: the ride handles it.
+    if (pActivator && pActivator == PlayerCharacter::Get() && World::Get().GetRideService().HandleActivate(apThis))
+        return true;
+
     // Exclude books from activation since only reading them removes them from the cell
     // Note: Books are now unsynced 
     if (pActivator && apThis->baseForm->formType != FormType::Book)

@@ -18,6 +18,8 @@
 #include <Messages/NotifyRevive.h>
 #include <Messages/BloodlineRequest.h>
 #include <Messages/NotifyBloodline.h>
+#include <Messages/RideRequest.h>
+#include <Messages/NotifyRide.h>
 #include <Messages/NotifyTrade.h>
 #include <Messages/NotifySetWaypoint.h>
 #include <Messages/NotifyRemoveWaypoint.h>
@@ -923,6 +925,40 @@ TEST_CASE("Bloodline messages", "[encoding.packets]")
         recvMessage.DeserializeRaw(reader);
         REQUIRE(sendMessage == recvMessage);
         REQUIRE(recvMessage.TargetId == 70000);
+    }
+}
+
+TEST_CASE("Ride messages", "[encoding.packets]")
+{
+    {
+        Buffer buff(100);
+        RideRequest sendMessage, recvMessage;
+        sendMessage.Action = RideAction::Board;
+        sendMessage.MountId = 123456;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+    }
+    {
+        Buffer buff(100);
+        NotifyRide sendMessage, recvMessage;
+        sendMessage.Event = RideEvent::Left;
+        sendMessage.PassengerId = 4;
+        sendMessage.DriverId = 70000;
+        sendMessage.MountId = 0x1234;
+        sendMessage.Reason = RideReason::PlayerLeft;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+        REQUIRE(recvMessage.DriverId == 70000);
     }
 }
 

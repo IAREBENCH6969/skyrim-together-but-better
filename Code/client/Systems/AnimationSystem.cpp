@@ -13,6 +13,7 @@
 #include <Misc/MiddleProcess.h>
 
 #include <Messages/RequestActionEvents.h>
+#include <Services/RideService.h>
 #include <Structs/Movement.h>
 
 #include <Components.h>
@@ -62,6 +63,10 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         actionData.someFlag = ((first.Type & 0x4) != 0) ? 1 : 0;
 
         const auto result = ActorMediator::Get()->ForceAction(&actionData);
+
+        // Getting on or off a horse: the game moves the rider itself, see RideService::IsMounting.
+        if (result)
+            RideService::OnRemoteAction(apActor->formID, first.EventName.c_str());
 
         if (aAnimationComponent.ReplayCount > 0)
             aAnimationComponent.ReplayCount--;

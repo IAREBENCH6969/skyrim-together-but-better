@@ -7,6 +7,7 @@
 #include <Services/InventoryService.h>
 #include <Services/QuestService.h>
 #include <Services/TransportService.h>
+#include <Services/RideService.h>
 
 #include <Games/References.h>
 #include <Games/Misc/SubtitleManager.h>
@@ -1962,8 +1963,9 @@ void CharacterService::RunRemoteUpdates() noexcept
             pActor = Cast<Actor>(pForm);
         }
 
-        // In a paired idle the game moves the actor itself, see PairedAnimation.
-        if (pActor && PairedAnimation::IsPlaying(pActor->formID))
+        // In a paired idle the game moves the actor itself, see PairedAnimation. A passenger sits on a horse where
+        // the ride puts them, and a rider getting on or off is moved by the mount animation, see RideService.
+        if (pActor && (PairedAnimation::IsPlaying(pActor->formID) || RideService::IsSeated(pActor->formID) || RideService::IsMounting(pActor->formID)))
             continue;
 
         InterpolationSystem::Update(pActor, interpolationComponent, cNow);
@@ -1978,7 +1980,7 @@ void CharacterService::RunRemoteUpdates() noexcept
 
         auto* pForm = TESForm::GetById(formIdComponent.Id);
         auto* pActor = Cast<Actor>(pForm);
-        if (!pActor || PairedAnimation::IsPlaying(pActor->formID))
+        if (!pActor || PairedAnimation::IsPlaying(pActor->formID) || RideService::IsSeated(pActor->formID))
             continue;
 
         // Actions run on the clock the interpolation pass above just advanced, so the body and its animations stay in step

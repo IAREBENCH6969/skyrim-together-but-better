@@ -25,6 +25,7 @@
 #include <Games/TES.h>
 #include <World.h>
 #include <Services/PapyrusService.h>
+#include <Services/RideService.h>
 
 #include <Forms/ActorValueInfo.h>
 #include <Forms/TESRace.h>
@@ -1241,7 +1242,8 @@ void Actor::SpeakSound(const char* pFile)
 char TP_MAKE_THISCALL(HookActorProcess, Actor, float aDeltaTime)
 {
     // Suppress local movement for remote actors, but preserve controller timing. In a paired idle the game moves them.
-    if (apThis->GetExtension()->IsRemote() && !PairedAnimation::IsPlaying(apThis->formID))
+    // The local player sitting behind another player on a horse is held in place by the ride, not moved by the game.
+    if ((apThis->GetExtension()->IsRemote() && !PairedAnimation::IsPlaying(apThis->formID)) || RideService::HoldsInPlace(apThis))
     {
         if (apThis->currentProcess)
         {

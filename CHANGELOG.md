@@ -1,3 +1,17 @@
+# v1.2-coop (2026-12-02)
+
+
+### Features
+
+* shared horseback riding: the first player on a horse drives, a second player presses E on it to climb on behind; both riders and the horse are synced on every client
+
+
+### Bug Fixes
+
+* other players' copies of a horse no longer stay stuck in the mount animation
+* the driver's copy no longer flies up into the air while mounting
+
+
 ## [1.38.3](https://github.com/tiltedphoques/TiltedEvolution/compare/v1.38.2...v1.38.3) (2022-07-01)
 
 ## [1.38.2](https://github.com/tiltedphoques/TiltedEvolution/compare/v1.38.1...v1.38.2) (2022-06-29)
