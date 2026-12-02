@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Services/ImguiService.h>
+#include <Services/OverlayClient.h>
 #include <Systems/RenderSystemD3D11.h>
 #include <d3d11.h>
 #include <imgui/imgui_impl_dx11.h>
@@ -27,7 +28,7 @@ void ImguiService::Create(RenderSystemD3D11* apRenderSystem, HWND aHwnd)
     // where its build puts the file (UI/assets, UI/media, maybe with a hash in the name) varies, so look for it.
     std::filesystem::path fontFile;
     std::error_code error;
-    for (std::filesystem::recursive_directory_iterator itor(TiltedPhoques::GetPath() / "UI", error), end; !error && itor != end; itor.increment(error))
+    for (std::filesystem::recursive_directory_iterator itor(TiltedPhoques::GetPath() / kOverlayUiFolder, error), end; !error && itor != end; itor.increment(error))
     {
         const std::string cName = itor->path().filename().string();
         if (itor->is_regular_file(error) && cName.starts_with("futura-condensed-medium") && itor->path().extension() == ".otf")

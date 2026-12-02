@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <OverlayRenderHandler.hpp>
+#include <TiltedCore/Filesystem.hpp>
 #include <DInputHook.hpp>
 
 #include <Services/OverlayClient.h>
@@ -21,6 +22,18 @@ OverlayClient::OverlayClient(TransportService& aTransport, TiltedPhoques::Overla
 
 OverlayClient::~OverlayClient() noexcept
 {
+}
+
+void OverlayClient::OnAfterCreated(CefRefPtr<CefBrowser> aBrowser)
+{
+    TiltedPhoques::OverlayClient::OnAfterCreated(aBrowser);
+
+    auto url = (TiltedPhoques::GetPath() / kOverlayUiFolder / L"index.html").generic_wstring();
+    for (size_t pos = url.find(L' '); pos != std::wstring::npos; pos = url.find(L' ', pos + 3))
+        url.replace(pos, 1, L"%20");
+    url.insert(0, L"file:///");
+    aBrowser->GetMainFrame()->LoadURL(url);
+    spdlog::info(L"Overlay: loading {}", url);
 }
 
 bool OverlayClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefProcessId source_process, CefRefPtr<CefProcessMessage> message)

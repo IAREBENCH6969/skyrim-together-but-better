@@ -36,7 +36,11 @@ local function build_server()
 end
 
 target("SkyrimTogetherServer")
-    set_basename("STServer")
+    if is_plat("windows") then
+        set_basename("STServerButBetter")
+    else
+        set_basename("STServer")
+    end
     add_defines("TARGET_PREFIX=\"st\"")
     add_deps("SkyrimEncoding")
     build_server()

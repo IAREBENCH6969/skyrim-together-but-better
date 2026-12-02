@@ -57,7 +57,8 @@ local function build_launcher()
 end
 
 target("SkyrimImmersiveLauncher")
-    set_basename("SkyrimTogether")
+    -- Own name so the add-on sits beside the official SkyrimTogether.exe instead of replacing it.
+    set_basename("SkyrimTogetherButBetter")
     add_defines("TARGET_PREFIX=\"st\"")
     add_deps("SkyrimTogetherClient")
     add_ldflags("/WHOLEARCHIVE:SkyrimTogetherClient", { force = true })

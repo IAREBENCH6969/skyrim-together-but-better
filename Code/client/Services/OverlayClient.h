@@ -4,6 +4,11 @@
 
 struct TransportService;
 
+// The add-on ships beside the official Skyrim Together files without replacing them,
+// so its overlay UI and CEF helper process have their own names.
+inline constexpr wchar_t kOverlayUiFolder[] = L"UIButBetter";
+inline constexpr wchar_t kOverlayProcessName[] = L"TPProcessButBetter.exe";
+
 namespace TiltedPhoques
 {
 struct OverlayRenderHandler;
@@ -16,6 +21,9 @@ struct OverlayClient : TiltedPhoques::OverlayClient
 {
     OverlayClient(TransportService& aTransport, TiltedPhoques::OverlayRenderHandler* apHandler);
     virtual ~OverlayClient() noexcept;
+
+    // TiltedUI opens UI\index.html; this switches the browser to our own UI folder.
+    void OnAfterCreated(CefRefPtr<CefBrowser> aBrowser) override;
 
     bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefProcessId source_process, CefRefPtr<CefProcessMessage> message) override;
 
