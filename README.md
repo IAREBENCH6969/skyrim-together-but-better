@@ -1,44 +1,77 @@
 # Skyrim Together But Better
 
-An unofficial build of [Skyrim Together Reborn](https://github.com/tiltedphoques/TiltedEvolution) (TiltedEvolution)
+An unofficial add-on for [Skyrim Together Reborn](https://github.com/tiltedphoques/TiltedEvolution) (TiltedEvolution)
 with extra co-op features. All credit for Skyrim Together goes to the Tilted Phoques team; this repository only adds
 the changes below on top of their `dev` branch, under the same GPL-3.0 license.
 
-**Added in this build**
-- **Trading:** trade items and gold with another player from the F2 player list; both players must accept.
-- **Revive:** at 0 health you go down for 30 seconds; a teammate presses E to revive you with one of their healing potions.
-- **Shared map markers:** everyone sees each other's custom map marker, in that player's colour.
-- **Players on the map and compass:** other players show as coloured arrows on the world map and dots on the compass.
-- **Crafted potions and poisons sync** between players.
-- **Steam join:** friends join the host's session from the Steam friends list, no port forwarding needed.
-- **Party re-invite fix:** a player can be invited again after missing or declining an invite.
+**Latest: [v1.3](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.3)**, a small add-on that
+installs beside the official Skyrim Together Reborn files and replaces none of them.
 
-Clients built from this repository only connect to servers built from it.
-``Tools/portable-mo2`` has the scripts for a ready-to-play portable Mod Organizer 2 package.
+## Features
+
+- **Group fast travel** *(new in v1.3)*: when a party member fast travels from the map, the rest of the party is asked
+  "*Name* fast traveled to *place*. Join them?" Answer with **Join** / **Decline** in the F2 overlay, or press **Y** / **N**
+  in game. Joining takes you to their side. It's refused in combat or on a horse, and the offer lapses after a minute.
+- **Ride a horse together** *(v1.2)*: one player rides and steers, a second player presses **E** next to that horse to
+  climb on behind them, and **E** again to get off. Every player sees both riders on the horse.
+- **Share vampirism and lycanthropy** *(v1.1)*: in the F2 player list, ask a vampire, Vampire Lord or werewolf player for
+  their bite or blood. They must accept, and both of you see the game's own paired animations (Serana's bite, Harkon's
+  bite in Lord form, the Companions' blood ritual).
+- **Trading**: trade items and gold with another player from the F2 player list; both players must accept.
+- **Revive**: at 0 health you go down for 30 seconds with a countdown; a teammate presses E to revive you with one of
+  their healing potions, and everyone sees you get back up.
+- **Shared map markers**: everyone sees each other's custom map marker, in that player's colour.
+- **Players on the map and compass**: other players show as coloured arrows on the world map and dots on the compass,
+  one colour per player slot.
+- **Crafted potions and poisons sync** between players, including poisons applied to weapons.
+- **Steam join**: friends join the host's session from the Steam friends list, no port forwarding needed.
+- **Party re-invite fix**: a player can be invited again after missing or declining an invite.
+
+Every player and the server host need the add-on. Add-on players can't join normal Skyrim Together servers, and normal
+players can't join add-on servers.
 
 ## Requirements
 
 - **Skyrim Special Edition or Anniversary Edition on Steam, game version 1.7.104.**
-- **[SKSE64](https://www.nexusmods.com/skyrimspecialedition/mods/30379)** (Anniversary Edition build 2.3.1). Its authors don't allow
-  re-uploading it, so get it from that page.
+- **[SKSE64](https://skse.silverlock.org/)** for that game version.
 - **[Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444)** by meh321: the newest
-  "All in one" file that includes `versionlib-1-7-104-0.bin`. The older "All in one (all game versions)" file stops at 1.6.1170.
-- **[Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer/releases)** (recommended).
-- Don't run the original Skyrim Together Reborn at the same time: this build replaces it, and the two can't play together.
+  "All in one" file that includes `versionlib-1-7-104-0.bin`.
+- **[Skyrim Together Reborn](https://www.nexusmods.com/skyrimspecialedition/mods/69993)** 1.8.1 or newer, installed and
+  working.
 
 ## Download and install
 
-Download the latest build from the [Releases](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases) page.
+Download `SkyrimTogetherButBetter-v1.3-addon.zip` from the
+[Releases](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases) page. Full steps for Mod Organizer 2,
+Vortex and manual installs are in the README inside the zip. In short:
 
-1. In Mod Organizer 2, install SKSE64 (loader and DLL next to `SkyrimSE.exe`) and Address Library, and untick the
-   original Skyrim Together Reborn if you have it.
-2. Install the "Skyrim Together Reborn - Coop Test Build" folder from the download as a mod and tick it, along with
-   `SkyrimTogether.esp` and `SkyrimTogetherQuestPatches.esp`.
-3. Add `SkyrimTogetherReborn\SkyrimTogether.exe` (inside that mod) as an executable and start the game with it from MO2.
-4. Remove other SKSE plugins from your game's `Data\SKSE\Plugins` folder if you get "failed to open address library file".
+1. Install Skyrim Together Reborn the normal way and check it starts.
+2. Add the add-on's files to the same `SkyrimTogetherReborn` folder (in MO2: install the zip under the same mod name and
+   choose **Merge**). Nothing official is overwritten; the add-on's files have their own names:
+   `SkyrimTogetherButBetter.exe`, `TPProcessButBetter.exe`, `SkyrimTogetherButBetterServer.exe`,
+   `STServerButBetter.dll` and the `UIButBetter` folder.
+3. Start the game with **SkyrimTogetherButBetter.exe**, and host with **SkyrimTogetherButBetterServer.exe**.
+   The official `SkyrimTogether.exe` still starts plain Skyrim Together.
 
-Hosting and joining (server, F2 overlay, Steam join, direct IP) are described in
-[Tools/portable-mo2/README-package.txt](Tools/portable-mo2/README-package.txt), under "Playing together".
+## Changelog
+
+- **v1.3** (add-on): group fast travel. Party members are offered to join a player who fast traveled from the map
+  (overlay Join / Decline, or Y / N in game); joining puts you beside them. The offer waits until the traveler has
+  arrived, so you never land at the spot they left. Refused in combat or on a horse.
+- **v1.2.2** (add-on): the add-on installs beside the official files instead of over them, with its own file names
+  (see above). Tested in game with two players.
+- **v1.2.1** (add-on): first add-on package for the official Skyrim Together Reborn 1.8.1+. It overwrote official files;
+  replaced by v1.2.2.
+- **v1.2**: ride one horse together. Also fixed other players' horses getting stuck in the mount animation and a rider
+  flying up while getting on.
+- **v1.1**: share vampirism and lycanthropy (vampire's bite, Vampire Lord's bite, werewolf's blood) with the game's own
+  paired animations; race changes now show up for other players right away. Address Library bundled in the full package.
+- **v1.0**: first release, a full portable Mod Organizer 2 package: trading, revive, shared map markers, players on the
+  map and compass, crafted potion and poison sync, Steam join, party re-invite fix.
+
+Releases up to v1.2 were full packages that replaced Skyrim Together; they are still on the
+[Releases](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases) page.
+`Tools/portable-mo2` has the scripts for the portable Mod Organizer 2 package.
 
 ---
 # Skyrim Together
