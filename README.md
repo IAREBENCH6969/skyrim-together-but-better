@@ -4,7 +4,7 @@ An unofficial add-on for [Skyrim Together Reborn](https://github.com/tiltedphoqu
 with extra co-op features. All credit for Skyrim Together goes to the Tilted Phoques team; this repository only adds
 the changes below on top of their `dev` branch, under the same GPL-3.0 license.
 
-**Latest: [v1.3.1](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.3.1)**, a small add-on that
+**Latest: [v1.3.1](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.3.1-addon)**, a small add-on that
 installs beside the official Skyrim Together Reborn files and replaces none of them.
 
 ## Features
