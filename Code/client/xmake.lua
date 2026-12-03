@@ -59,7 +59,8 @@ target(name)
         "entt",
         "glm",
         "mem",
-        "xbyak")
+        "xbyak",
+        "zlib")
 
     add_syslinks(
         "version",

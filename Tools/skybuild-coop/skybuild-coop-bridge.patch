@@ -1,0 +1,920 @@
+diff --git a/src/building/BuildingManager.cpp b/src/building/BuildingManager.cpp
+index efff2b3..64f22d9 100644
+--- a/src/building/BuildingManager.cpp
++++ b/src/building/BuildingManager.cpp
+@@ -6,6 +6,7 @@
+ #include "building/BuildingHistory.h"
+ #include "building/BuildingSaveRecords.h"
+ #include "building/PlaceableRegistry.h"
++#include "coop/CoopBridge.h"
+ #include "navmesh/runtime/RuntimeNavmesh.h"
+ #include "terrain/TerrainGrass.h"
+ #include "terrain/TerrainTool.h"
+@@ -239,6 +240,7 @@ void SaveCallback(SKSE::SerializationInterface *a_interface) {
+   MapMarkers::Save(a_interface);
+   Activators::Save(a_interface);
+   Naming::Save(a_interface);
++  Coop::Save(a_interface);
+ }
+ 
+ void LoadBuildingsRecord(SKSE::SerializationInterface *a_interface,
+@@ -340,6 +342,7 @@ void LoadCallback(SKSE::SerializationInterface *a_interface) {
+   Naming::Reset();
+   MapMarkers::Reset();
+   Terrain::Reset();
++  Coop::Reset();
+   ResetState();
+   if (!a_interface) {
+     return;
+@@ -364,6 +367,8 @@ void LoadCallback(SKSE::SerializationInterface *a_interface) {
+       MapMarkers::Load(a_interface, version, length);
+     } else if (type == Terrain::SaveRecord) {
+       Terrain::Load(a_interface, version, length);
++    } else if (type == Coop::SaveRecord) {
++      Coop::Load(a_interface, version, length);
+     } else {
+       spdlog::warn("BuildingManager encountered unknown record {:08X}, version "
+                    "{}, length {}.",
+@@ -379,6 +384,7 @@ void RevertCallback(SKSE::SerializationInterface *) {
+   MapMarkers::Reset();
+   Terrain::Reset();
+   Navmesh::Reset();
++  Coop::Reset();
+   ResetState();
+   spdlog::info("Cleared BuildingManager state during revert.");
+ }
+@@ -471,6 +477,7 @@ void AddPlacedObject(RE::TESObjectREFR *a_object, BuildingID a_buildingID,
+     return;
+   }
+   BuildingID previousBuilding = INVALID_BUILDING_ID;
++  const bool wasTracked = placedObjects.contains(formID);
+   bool sideY = a_type == GridObjectType::kSideY;
+   if (const auto existing = placedObjects.find(formID);
+       existing != placedObjects.end()) {
+@@ -508,6 +515,7 @@ void AddPlacedObject(RE::TESObjectREFR *a_object, BuildingID a_buildingID,
+       "Tracking object {:08X} in building {} at ({}, {}, {}). Total: {}.",
+       formID, a_buildingID, a_gridPosition.x, a_gridPosition.y,
+       a_gridPosition.z, placedObjects.size());
++  Coop::ObjectAdded(a_object, wasTracked);
+ }
+ 
+ void RemovePlacedObject(RE::TESObjectREFR *a_object) {
+@@ -523,6 +531,7 @@ void RemovePlacedObject(RE::FormID a_formID) {
+     return;
+   }
+   const auto buildingID = iterator->second.buildingID;
++  Coop::ObjectRemoved(a_formID);
+   Navmesh::ReferenceRemoved(a_formID);
+   UnindexObjectSlots(iterator->first, iterator->second);
+   {
+diff --git a/src/coop/CoopBridge.cpp b/src/coop/CoopBridge.cpp
+new file mode 100644
+index 0000000..513eaef
+--- /dev/null
++++ b/src/coop/CoopBridge.cpp
+@@ -0,0 +1,489 @@
++#include "coop/CoopBridge.h"
++#include "coop/SkyBuildCoopAPI.h"
++
++#include "building/BuildingManager.h"
++#include "containers/Containers.h"
++#include "terrain/TerrainTool.h"
++#include "util.h"
++
++#include <algorithm>
++#include <cstring>
++#include <map>
++#include <random>
++#include <set>
++#include <unordered_map>
++#include <vector>
++
++namespace SkyBuild::Coop {
++namespace {
++struct Tag {
++  std::uint64_t group{}, id{};
++  explicit operator bool() const { return group || id; }
++  auto operator<=>(const Tag &) const = default;
++};
++Tag From(const SkyBuildCoopTag &tag) { return {tag.group, tag.id}; }
++SkyBuildCoopTag To(const Tag &tag) { return {tag.group, tag.id}; }
++
++std::uint64_t group{};
++int remoteDepth{};
++std::map<RE::FormID, Tag> objectTags;
++std::map<Tag, RE::FormID> objectsByTag;
++std::map<BuildingManager::BuildingID, Tag> buildingTags;
++std::map<Tag, BuildingManager::BuildingID> buildingsByTag;
++std::set<RE::FormID> changedObjects;
++std::vector<Tag> removedObjects;
++std::set<RE::FormID> changedCells, restoredCells;
++std::map<Tag, SkyBuildCoopObject> waiting; // remote objects in unloaded cells
++
++struct RemoteScope {
++  RemoteScope() { ++remoteDepth; }
++  ~RemoteScope() { --remoteDepth; }
++};
++
++std::uint64_t NewId() {
++  static std::mt19937_64 random{std::random_device{}() ^
++                                (std::uint64_t(std::random_device{}()) << 32)};
++  std::uint64_t value{};
++  while (!value)
++    value = random();
++  return value;
++}
++
++void SetObjectTag(RE::FormID formID, Tag tag) {
++  if (const auto old = objectTags.find(formID); old != objectTags.end())
++    objectsByTag.erase(old->second);
++  if (const auto old = objectsByTag.find(tag); old != objectsByTag.end())
++    objectTags.erase(old->second);
++  objectTags[formID] = tag;
++  objectsByTag[tag] = formID;
++}
++
++void SetBuildingTag(BuildingManager::BuildingID id, Tag tag) {
++  if (const auto old = buildingTags.find(id); old != buildingTags.end())
++    buildingsByTag.erase(old->second);
++  if (const auto old = buildingsByTag.find(tag); old != buildingsByTag.end())
++    buildingTags.erase(old->second);
++  buildingTags[id] = tag;
++  buildingsByTag[tag] = id;
++}
++
++RE::TESObjectCELL *Cell(std::uint32_t formID) {
++  return formID ? RE::TESForm::LookupByID<RE::TESObjectCELL>(formID) : nullptr;
++}
++
++bool Describe(RE::FormID formID, SkyBuildCoopObject &out) {
++  const auto tag = objectTags.find(formID);
++  if (tag == objectTags.end())
++    return false;
++  const auto &placed = BuildingManager::GetPlacedObjects();
++  const auto entry = placed.find(formID);
++  if (entry == placed.end())
++    return false;
++  const auto reference = BuildingManager::ResolvePlacedObject(formID);
++  const auto building = BuildingManager::GetBuilding(entry->second.buildingID);
++  if (!reference || !building || !reference->GetBaseObject() ||
++      !reference->GetParentCell())
++    return false;
++  auto buildingTag = buildingTags.find(building->id);
++  if (buildingTag == buildingTags.end()) {
++    SetBuildingTag(building->id, {tag->second.group, NewId()});
++    buildingTag = buildingTags.find(building->id);
++  }
++  out = {};
++  out.tag = To(tag->second);
++  out.building = To(buildingTag->second);
++  out.baseForm = reference->GetBaseObject()->GetFormID();
++  const auto cell = reference->GetParentCell();
++  out.cellForm = cell->GetFormID();
++  const auto world = cell->GetRuntimeData().worldSpace;
++  out.worldForm = world ? world->GetFormID() : 0;
++  out.refForm = formID;
++  const auto position = reference->GetPosition();
++  const auto rotation = reference->GetAngle();
++  out.position[0] = position.x;
++  out.position[1] = position.y;
++  out.position[2] = position.z;
++  out.rotation[0] = rotation.x;
++  out.rotation[1] = rotation.y;
++  out.rotation[2] = rotation.z;
++  out.scale = reference->GetScale();
++  out.buildingOrigin[0] = building->origin.x;
++  out.buildingOrigin[1] = building->origin.y;
++  out.buildingOrigin[2] = building->origin.z;
++  out.buildingYaw = building->yaw;
++  out.grid[0] = entry->second.gridPosition.x;
++  out.grid[1] = entry->second.gridPosition.y;
++  out.grid[2] = entry->second.gridPosition.z;
++  out.sideY = entry->second.sideY ? 1 : 0;
++  std::memcpy(out.packId, entry->second.identity.pack.bytes.data(), 16);
++  std::memcpy(out.itemId, entry->second.identity.item.bytes.data(), 16);
++  return true;
++}
++
++BuildingManager::BuildingID LocalBuilding(const SkyBuildCoopObject &object) {
++  const Tag tag = From(object.building);
++  if (const auto found = buildingsByTag.find(tag);
++      found != buildingsByTag.end()) {
++    if (BuildingManager::GetBuilding(found->second))
++      return found->second;
++    // The building emptied here and was dropped; bring it back under its id.
++    BuildingManager::RestoreBuilding(
++        {found->second,
++         {object.buildingOrigin[0], object.buildingOrigin[1],
++          object.buildingOrigin[2]},
++         object.buildingYaw});
++    if (BuildingManager::GetBuilding(found->second))
++      return found->second;
++  }
++  const auto id = BuildingManager::CreateBuilding(
++      {object.buildingOrigin[0], object.buildingOrigin[1],
++       object.buildingOrigin[2]},
++      object.buildingYaw);
++  if (id != BuildingManager::INVALID_BUILDING_ID && tag)
++    SetBuildingTag(id, tag);
++  return id;
++}
++
++// Builds or moves one remote object. The cell must be loaded.
++bool Place(const SkyBuildCoopObject &object) {
++  const auto cell = Cell(object.cellForm);
++  const auto player = RE::PlayerCharacter::GetSingleton();
++  auto *base = RE::TESForm::LookupByID<RE::TESBoundObject>(object.baseForm);
++  if (!cell || !player || !base) {
++    spdlog::warn("Co-op: cannot place {:08X} in cell {:08X} (missing form).",
++                 object.baseForm, object.cellForm);
++    return false;
++  }
++  const Tag tag = From(object.tag);
++  RemoteScope remote;
++
++  RE::NiPointer<RE::TESObjectREFR> reference;
++  if (const auto found = objectsByTag.find(tag); found != objectsByTag.end())
++    if (auto *existing =
++            RE::TESForm::LookupByID<RE::TESObjectREFR>(found->second);
++        existing && existing->GetBaseObject() == base)
++      reference.reset(existing);
++  const bool created = !reference;
++  if (created) {
++    reference = player->PlaceObjectAtMe(base, false);
++    if (!reference)
++      return false;
++  }
++  using MoveReference = void (*)(
++      RE::TESObjectREFR *, const RE::ObjectRefHandle &, RE::TESObjectCELL *,
++      RE::TESWorldSpace *, const RE::NiPoint3 &, const RE::NiPoint3 &);
++  static REL::Relocation<MoveReference> move{RELOCATION_ID(56227, 56626)};
++  const RE::NiPoint3 position{object.position[0], object.position[1],
++                              object.position[2]};
++  const RE::NiPoint3 rotation{object.rotation[0], object.rotation[1],
++                              object.rotation[2]};
++  reference->Disable();
++  move(reference.get(), player->GetHandle(), cell,
++       cell->GetRuntimeData().worldSpace, position, rotation);
++  reference->SetScale(object.scale > 0 ? object.scale : 1.F);
++  reference->Update3DPosition(true);
++  if (created && !Containers::PrepareNewPlacement(reference.get())) {
++    reference->SetDelete(true);
++    return false;
++  }
++  const auto building = LocalBuilding(object);
++  if (building == BuildingManager::INVALID_BUILDING_ID) {
++    if (created)
++      reference->SetDelete(true);
++    return false;
++  }
++  Packs::Identity identity;
++  std::memcpy(identity.pack.bytes.data(), object.packId, 16);
++  std::memcpy(identity.item.bytes.data(), object.itemId, 16);
++  BuildingManager::AddPlacedObject(
++      reference.get(), building,
++      {object.grid[0], object.grid[1], object.grid[2]},
++      object.sideY ? BuildingManager::GridObjectType::kSideY
++                   : BuildingManager::GridObjectType::kBasic,
++      {}, identity);
++  SetObjectTag(reference->GetFormID(), tag);
++  Util::EnableWithFade(reference.get(), false);
++  spdlog::info("Co-op: {} shared object {:016X}:{:016X} as {:08X}.",
++               created ? "built" : "moved", tag.group, tag.id,
++               reference->GetFormID());
++  return true;
++}
++
++bool ApplyObject(const SkyBuildCoopObject *object) {
++  if (!object || !From(object->tag))
++    return false;
++  const Tag tag = From(object->tag);
++  const auto cell = Cell(object->cellForm);
++  if (!cell || !cell->IsAttached()) {
++    waiting[tag] = *object;
++    return true;
++  }
++  waiting.erase(tag);
++  return Place(*object);
++}
++
++bool RemoveObject(SkyBuildCoopTag tagValue) {
++  const Tag tag = From(tagValue);
++  waiting.erase(tag);
++  const auto found = objectsByTag.find(tag);
++  if (found == objectsByTag.end())
++    return false;
++  const auto formID = found->second;
++  objectsByTag.erase(found);
++  objectTags.erase(formID);
++  RemoteScope remote;
++  BuildingManager::RemovePlacedObject(formID);
++  if (auto *reference = RE::TESForm::LookupByID<RE::TESObjectREFR>(formID)) {
++    reference->Disable();
++    reference->SetDelete(true);
++  }
++  spdlog::info("Co-op: removed shared object {:016X}:{:016X} ({:08X}).",
++               tag.group, tag.id, formID);
++  return true;
++}
++
++void SetGroup(std::uint64_t value) {
++  if (group != value)
++    spdlog::info("Co-op: sharing group {:016X}.", value);
++  group = value;
++  changedObjects.clear();
++  removedObjects.clear();
++  changedCells.clear();
++  restoredCells.clear();
++  if (!group)
++    waiting.clear();
++}
++
++std::uint32_t PollEvents(SkyBuildCoopEvent *out, std::uint32_t max) {
++  if (!group || !out)
++    return 0;
++  std::uint32_t count{};
++  while (count < max && !removedObjects.empty()) {
++    out[count] = {};
++    out[count].type = kSkyBuildCoopObjectRemoved;
++    out[count].object.tag = To(removedObjects.front());
++    removedObjects.erase(removedObjects.begin());
++    ++count;
++  }
++  for (auto itor = changedObjects.begin();
++       count < max && itor != changedObjects.end();) {
++    out[count] = {};
++    if (Describe(*itor, out[count].object)) {
++      out[count].type = kSkyBuildCoopObjectChanged;
++      out[count].cellForm = out[count].object.cellForm;
++      ++count;
++    }
++    itor = changedObjects.erase(itor);
++  }
++  // Terrain waits for the stroke (and its collision) to finish.
++  if (!Terrain::CoopQuiet())
++    return count;
++  for (auto itor = restoredCells.begin();
++       count < max && itor != restoredCells.end();) {
++    out[count] = {};
++    out[count].type = kSkyBuildCoopTerrainRestored;
++    out[count].cellForm = *itor;
++    ++count;
++    itor = restoredCells.erase(itor);
++  }
++  for (auto itor = changedCells.begin();
++       count < max && itor != changedCells.end();) {
++    out[count] = {};
++    out[count].type = kSkyBuildCoopTerrainChanged;
++    out[count].cellForm = *itor;
++    ++count;
++    itor = changedCells.erase(itor);
++  }
++  return count;
++}
++
++std::uint32_t ListObjects(std::uint64_t ofGroup, SkyBuildCoopObject *out,
++                          std::uint32_t max) {
++  std::uint32_t total{};
++  std::vector<RE::FormID> ids;
++  for (const auto &[formID, tag] : objectTags)
++    if (tag.group == ofGroup && BuildingManager::IsPlacedObject(formID))
++      ids.push_back(formID);
++  for (const auto formID : ids) {
++    SkyBuildCoopObject object{};
++    if (!Describe(formID, object))
++      continue;
++    if (out && total < max)
++      out[total] = object;
++    ++total;
++  }
++  return total;
++}
++
++std::uint32_t GetTerrainCell(std::uint32_t cellForm, std::uint8_t *out,
++                             std::uint32_t cap) {
++  const auto data = Terrain::CoopCellData(cellForm);
++  if (data.empty() || data.size() > 0xFFFFFFFFu)
++    return 0;
++  if (out && cap >= data.size())
++    std::memcpy(out, data.data(), data.size());
++  return std::uint32_t(data.size());
++}
++
++bool ApplyTerrainCell(std::uint32_t cellForm, const std::uint8_t *data,
++                      std::uint32_t size) {
++  std::vector<std::byte> bytes(size);
++  if (size && data)
++    std::memcpy(bytes.data(), data, size);
++  changedCells.erase(cellForm);
++  restoredCells.erase(cellForm);
++  return Terrain::CoopApply(cellForm, std::move(bytes));
++}
++
++std::uint32_t ListTerrainCells(std::uint32_t *out, std::uint32_t max) {
++  const auto cells = Terrain::CoopEditedCells();
++  for (std::size_t i = 0; out && i < cells.size() && i < max; ++i)
++    out[i] = cells[i];
++  return std::uint32_t(cells.size());
++}
++
++const SkyBuildCoopAPI api{SKYBUILD_COOP_API_VERSION,
++                          SetGroup,
++                          PollEvents,
++                          ApplyObject,
++                          RemoveObject,
++                          ListObjects,
++                          GetTerrainCell,
++                          ApplyTerrainCell,
++                          ListTerrainCells};
++} // namespace
++
++void ObjectAdded(RE::TESObjectREFR *object, bool wasTracked) {
++  if (!object || remoteDepth)
++    return;
++  const auto formID = object->GetFormID();
++  if (!objectTags.contains(formID)) {
++    // Only what is built while sharing becomes shared.
++    if (!group || wasTracked)
++      return;
++    SetObjectTag(formID, {group, NewId()});
++  }
++  if (group)
++    changedObjects.insert(formID);
++}
++
++void ObjectRemoved(RE::FormID formID) {
++  if (remoteDepth || !group)
++    return;
++  const auto found = objectTags.find(formID);
++  if (found == objectTags.end())
++    return;
++  // Keep the tag: an undo brings the same shared object back.
++  changedObjects.erase(formID);
++  removedObjects.push_back(found->second);
++}
++
++void TerrainChanged(RE::FormID cell) {
++  if (remoteDepth || !group)
++    return;
++  restoredCells.erase(cell);
++  changedCells.insert(cell);
++}
++
++void TerrainRestored(RE::FormID cell) {
++  if (remoteDepth || !group)
++    return;
++  changedCells.erase(cell);
++  restoredCells.insert(cell);
++}
++
++bool ApplyingRemote() { return remoteDepth > 0; }
++
++void Update() {
++  for (auto itor = waiting.begin(); itor != waiting.end();) {
++    const auto cell = Cell(itor->second.cellForm);
++    if (!cell || !cell->IsAttached()) {
++      ++itor;
++      continue;
++    }
++    const auto object = itor->second;
++    itor = waiting.erase(itor);
++    Place(object);
++  }
++}
++
++void Save(SKSE::SerializationInterface *s) {
++  if (!s || !s->OpenRecord(SaveRecord, 1))
++    return;
++  const auto objects = std::uint32_t(objectTags.size());
++  if (!s->WriteRecordData(&objects, sizeof(objects)))
++    return;
++  for (const auto &[formID, tag] : objectTags)
++    if (!s->WriteRecordData(&formID, sizeof(formID)) ||
++        !s->WriteRecordData(&tag.group, sizeof(tag.group)) ||
++        !s->WriteRecordData(&tag.id, sizeof(tag.id)))
++      return;
++  const auto buildings = std::uint32_t(buildingTags.size());
++  if (!s->WriteRecordData(&buildings, sizeof(buildings)))
++    return;
++  for (const auto &[id, tag] : buildingTags)
++    if (!s->WriteRecordData(&id, sizeof(id)) ||
++        !s->WriteRecordData(&tag.group, sizeof(tag.group)) ||
++        !s->WriteRecordData(&tag.id, sizeof(tag.id)))
++      return;
++}
++
++void Load(SKSE::SerializationInterface *s, std::uint32_t version,
++          std::uint32_t length) {
++  Reset();
++  if (!s || version != 1)
++    return;
++  constexpr std::uint32_t entry = 4 + 8 + 8;
++  std::uint32_t count{};
++  if (length < 4 || s->ReadRecordData(&count, 4) != 4)
++    return;
++  length -= 4;
++  if (std::uint64_t(count) * entry > length)
++    return;
++  for (std::uint32_t i = 0; i < count; ++i) {
++    RE::FormID formID{}, resolved{};
++    Tag tag;
++    if (s->ReadRecordData(&formID, 4) != 4 ||
++        s->ReadRecordData(&tag.group, 8) != 8 ||
++        s->ReadRecordData(&tag.id, 8) != 8)
++      return;
++    length -= entry;
++    if (s->ResolveFormID(formID, resolved) && tag)
++      SetObjectTag(resolved, tag);
++  }
++  if (length < 4 || s->ReadRecordData(&count, 4) != 4)
++    return;
++  length -= 4;
++  if (std::uint64_t(count) * entry > length)
++    return;
++  for (std::uint32_t i = 0; i < count; ++i) {
++    BuildingManager::BuildingID id{};
++    Tag tag;
++    if (s->ReadRecordData(&id, 4) != 4 ||
++        s->ReadRecordData(&tag.group, 8) != 8 ||
++        s->ReadRecordData(&tag.id, 8) != 8)
++      return;
++    if (tag)
++      SetBuildingTag(id, tag);
++  }
++  spdlog::info("Co-op: loaded {} shared object tag(s), {} building tag(s).",
++               objectTags.size(), buildingTags.size());
++}
++
++void Reset() {
++  objectTags.clear();
++  objectsByTag.clear();
++  buildingTags.clear();
++  buildingsByTag.clear();
++  changedObjects.clear();
++  removedObjects.clear();
++  changedCells.clear();
++  restoredCells.clear();
++  waiting.clear();
++}
++} // namespace SkyBuild::Coop
++
++extern "C" __declspec(dllexport) const SkyBuildCoopAPI *
++SkyBuildCoop_GetAPI(std::uint32_t version) {
++  return version == SKYBUILD_COOP_API_VERSION ? &SkyBuild::Coop::api : nullptr;
++}
+diff --git a/src/coop/CoopBridge.h b/src/coop/CoopBridge.h
+new file mode 100644
+index 0000000..58ec798
+--- /dev/null
++++ b/src/coop/CoopBridge.h
+@@ -0,0 +1,25 @@
++#pragma once
++// Internal side of the co-op bridge (see SkyBuildCoopAPI.h). SkyBuild calls
++// these hooks; a multiplayer mod reads the results through the C interface.
++#include <cstdint>
++
++namespace SkyBuild::Coop {
++inline constexpr std::uint32_t SaveRecord = 0x504F4F43; // COOP
++
++// BuildingManager: an object started (or resumed) being tracked.
++void ObjectAdded(RE::TESObjectREFR *object, bool wasTracked);
++// BuildingManager: an object is about to stop being tracked.
++void ObjectRemoved(RE::FormID formID);
++// TerrainTool: a local edit, undo or redo was published for this cell.
++void TerrainChanged(RE::FormID cell);
++// TerrainTool: this cell went back to the original landscape locally.
++void TerrainRestored(RE::FormID cell);
++// True while SkyBuild applies a change that came from another player.
++bool ApplyingRemote();
++
++void Update();
++void Save(SKSE::SerializationInterface *serialization);
++void Load(SKSE::SerializationInterface *serialization, std::uint32_t version,
++          std::uint32_t length);
++void Reset();
++} // namespace SkyBuild::Coop
+diff --git a/src/coop/SkyBuildCoopAPI.h b/src/coop/SkyBuildCoopAPI.h
+new file mode 100644
+index 0000000..a1258ef
+--- /dev/null
++++ b/src/coop/SkyBuildCoopAPI.h
+@@ -0,0 +1,90 @@
++#pragma once
++// SkyBuild co-op bridge: a small C interface that lets a multiplayer mod share
++// what players build and sculpt. SkyBuild itself never talks to the network.
++//
++// Usage from another DLL:
++//   auto get = reinterpret_cast<SkyBuildCoop_GetAPI_t>(
++//       GetProcAddress(GetModuleHandleW(L"SkyBuild.dll"), "SkyBuildCoop_GetAPI"));
++//   const SkyBuildCoopAPI* api = get ? get(SKYBUILD_COOP_API_VERSION) : nullptr;
++//
++// Every function must be called on the game's main thread.
++#include <cstdint>
++
++#define SKYBUILD_COOP_API_VERSION 1u
++
++extern "C" {
++
++// A shared object or building. group names the shared world (the multiplayer
++// server); id is unique inside it. {0, 0} means "not shared".
++struct SkyBuildCoopTag {
++  std::uint64_t group;
++  std::uint64_t id;
++};
++
++struct SkyBuildCoopObject {
++  SkyBuildCoopTag tag;
++  SkyBuildCoopTag building;
++  std::uint32_t baseForm;  // the placed base object
++  std::uint32_t cellForm;  // the cell it stands in
++  std::uint32_t worldForm; // its worldspace, 0 in interiors
++  std::uint32_t refForm;   // local reference; ignored by ApplyObject
++  float position[3];
++  float rotation[3];
++  float scale;
++  float buildingOrigin[3];
++  float buildingYaw;
++  std::int32_t grid[3];
++  std::uint8_t sideY;
++  std::uint8_t reserved[3];
++  std::uint8_t packId[16];
++  std::uint8_t itemId[16];
++};
++
++enum SkyBuildCoopEventType : std::uint32_t {
++  // A shared object was placed, moved or rebuilt. object is filled.
++  kSkyBuildCoopObjectChanged = 1,
++  // A shared object was removed. object.tag is filled.
++  kSkyBuildCoopObjectRemoved = 2,
++  // Terrain in cellForm was sculpted, undone or redone. Read it with
++  // GetTerrainCell.
++  kSkyBuildCoopTerrainChanged = 3,
++  // Terrain in cellForm was restored to the original landscape.
++  kSkyBuildCoopTerrainRestored = 4,
++};
++
++struct SkyBuildCoopEvent {
++  std::uint32_t type;
++  std::uint32_t cellForm;
++  SkyBuildCoopObject object;
++};
++
++struct SkyBuildCoopAPI {
++  std::uint32_t version;
++  // Starts (non-zero) or stops (0) sharing. While sharing, newly built objects
++  // are tagged with this group and every change is reported by PollEvents.
++  void (*SetGroup)(std::uint64_t group);
++  // Takes up to max pending events. Terrain is reported once a stroke ends.
++  std::uint32_t (*PollEvents)(SkyBuildCoopEvent *out, std::uint32_t max);
++  // Creates or moves the object with this tag. Objects in cells that are not
++  // loaded are kept and built when the cell loads.
++  bool (*ApplyObject)(const SkyBuildCoopObject *object);
++  // Removes the object with this tag, if this game has it.
++  bool (*RemoveObject)(SkyBuildCoopTag tag);
++  // Lists shared objects of a group. Returns the total count, which may be
++  // more than max.
++  std::uint32_t (*ListObjects)(std::uint64_t group, SkyBuildCoopObject *out,
++                               std::uint32_t max);
++  // Copies the edited terrain of a cell. Returns its full size (0 when the cell
++  // is not edited); nothing is copied when cap is too small.
++  std::uint32_t (*GetTerrainCell)(std::uint32_t cellForm, std::uint8_t *out,
++                                  std::uint32_t cap);
++  // Replaces a cell's terrain with data from GetTerrainCell. size 0 restores
++  // the original landscape. Applied as soon as SkyBuild is idle.
++  bool (*ApplyTerrainCell)(std::uint32_t cellForm, const std::uint8_t *data,
++                           std::uint32_t size);
++  // Lists cells with edited terrain. Returns the total count.
++  std::uint32_t (*ListTerrainCells)(std::uint32_t *out, std::uint32_t max);
++};
++
++using SkyBuildCoop_GetAPI_t = const SkyBuildCoopAPI *(*)(std::uint32_t version);
++}
+diff --git a/src/hooks/GameUpdateHook.cpp b/src/hooks/GameUpdateHook.cpp
+index b7a4f7a..1160816 100644
+--- a/src/hooks/GameUpdateHook.cpp
++++ b/src/hooks/GameUpdateHook.cpp
+@@ -7,6 +7,7 @@
+ #include "ui/search/SearchMenu.h"
+ #include "ui/fine-adjustments/FineAdjustments.h"
+ #include "hooks/GameUpdateHook.h"
++#include "coop/CoopBridge.h"
+ #include "building/BuildingMode.h"
+ #include "terrain/TerrainTool.h"
+ #include "building/PlacementPreview.h"
+@@ -37,6 +38,7 @@ void GameUpdateHook::Thunk(RE::PlayerCharacter *a_player, float a_deltaTime) {
+   Original(a_player, a_deltaTime);
+   SkyBuild::BuildingMode::Update(a_player);
+   SkyBuild::Terrain::Update(a_player);
++  SkyBuild::Coop::Update();
+   SkyBuild::PlacementPreview::Update();
+   SkyBuild::UI::ThumbnailGenerator::Update();
+   SkyBuild::UI::PackEditor::Update();
+diff --git a/src/main.cpp b/src/main.cpp
+index 1e0e3cc..67b009c 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -109,7 +109,7 @@ SKSEPluginLoad(const SKSE::LoadInterface *a_skse) {
+ 
+   // CommonLib initializes this shared pool only once. Reserve the UI, input
+   // world capture and terrain recovery stubs up front; later calls cannot grow it.
+-  SKSE::AllocTrampoline((4 + 1) * 14);
++  SKSE::AllocTrampoline((4 + 1) * 14 + 64);
+   const auto papyrus = SKSE::GetPapyrusInterface();
+   if (!papyrus || !papyrus->Register(SkyBuild::Containers::RegisterPapyrus)) {
+     spdlog::critical("Failed to register SkyBuild container functions.");
+diff --git a/src/naming/ReferenceNames.cpp b/src/naming/ReferenceNames.cpp
+index bb3c1f0..d63b09d 100644
+--- a/src/naming/ReferenceNames.cpp
++++ b/src/naming/ReferenceNames.cpp
+@@ -43,8 +43,10 @@ void InstallNameHook() {
+         "Case-preserving names unavailable: modified or unsupported name lookup.");
+     return;
+   }
+-  static SKSE::Trampoline trampoline{"SkyBuild reference names"};
+-  trampoline.create(64);
++  // Use the shared pool reserved at plugin load. A separate trampoline needs
++  // free memory near the game executable at data load, which other mods (for
++  // example Skyrim Together) can have used up by then.
++  auto &trampoline = SKSE::GetTrampoline();
+   auto *resume = static_cast<std::uint8_t *>(trampoline.allocate(19));
+   std::memcpy(resume, prologue.data(), 5);
+   constexpr std::array<std::uint8_t, 6> jump{0xFF, 0x25, 0, 0, 0, 0};
+diff --git a/src/terrain/TerrainTool.cpp b/src/terrain/TerrainTool.cpp
+index 194476a..9cd377b 100644
+--- a/src/terrain/TerrainTool.cpp
++++ b/src/terrain/TerrainTool.cpp
+@@ -4,6 +4,7 @@
+ #include "RE/S/SendHUDMessage.h"
+ #include "building/BuildingMode.h"
+ #include "building/ControlBindings.h"
++#include "coop/CoopBridge.h"
+ #include "physics/Raycast.h"
+ #include "terrain/NativeTerrainChunk.h"
+ #include "terrain/TerrainBuffers.h"
+@@ -190,6 +191,10 @@ std::vector<StrokeRecord> redoHistory;
+ enum class HistoryAction { None, Edit, Undo, Redo, Restore };
+ HistoryAction pendingHistory{};
+ StrokeRecord pendingUndo;
++// Co-op: the batch being built came from another player, so it is not
++// reported back; remoteTerrain holds what still waits for SkyBuild to be idle.
++bool remoteBatch{};
++std::map<RE::FormID, std::vector<std::byte>> remoteTerrain;
+ 
+ void Notify(const char *message) {
+   RE::SendHUDMessage::ShowHUDMessage(message);
+@@ -268,6 +273,7 @@ void CancelPending() {
+   restoreAfterBatch.reset();
+   pendingHistory = HistoryAction::None;
+   pendingUndo.clear();
++  remoteBatch = false;
+   busy.store(false);
+   progress.store(0);
+ }
+@@ -560,6 +566,8 @@ void BuildNext() {
+             entry.live->surfaces[i] = std::move(work.surfaces[i]);
+           }
+         entry.volume = std::move(work.volume);
++        if (pendingHistory != HistoryAction::None && !remoteBatch)
++          SkyBuild::Coop::TerrainChanged(work.cell);
+         // During collider lag, keep a conservative recovery envelope: raising
+         // it early could fight the previous (lower) collider every physics
+         // tick.
+@@ -593,8 +601,11 @@ void BuildNext() {
+         Release(id, found->second);
+         cells.erase(found);
+         RemoveLoadRecovery(id);
++        if (!remoteBatch)
++          SkyBuild::Coop::TerrainRestored(id);
+       }
+     }
++    remoteBatch = false;
+     busy.store(false);
+   } catch (const std::exception &error) {
+     heldBrush.store(0);
+@@ -1078,6 +1089,56 @@ void ExecuteCommand(Command command) {
+       UndoOrRestore(cell, command == Command::Restore);
+   }
+ }
++// Co-op: publish one queued remote cell. Loaded cells are rebuilt now; others
++// keep the new volume and are built by Update when they attach.
++void ApplyRemoteTerrain() {
++  if (remoteTerrain.empty() || busy.load() || CollisionPending() || pending)
++    return;
++  auto next = remoteTerrain.begin();
++  const auto id = next->first;
++  auto data = std::move(next->second);
++  remoteTerrain.erase(next);
++  const auto cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(id);
++  const bool loaded = cell && cell->IsAttached() && Parent(cell) &&
++                      Land(cell) && cell->GetbhkWorld();
++  try {
++    if (data.empty()) {
++      if (auto found = cells.find(id); found != cells.end()) {
++        Release(id, found->second);
++        cells.erase(found);
++        RemoveLoadRecovery(id);
++        redoHistory.clear();
++      }
++      spdlog::info("Co-op: terrain cell {:08X} restored by another player.",
++                   id);
++      return;
++    }
++    Volume volume;
++    if (!DecodeDensity(data, volume)) {
++      spdlog::warn("Co-op: terrain for cell {:08X} could not be read.", id);
++      return;
++    }
++    redoHistory.clear();
++    if (loaded) {
++      remoteBatch = true;
++      pendingHistory = HistoryAction::None;
++      StartBatch({{id, std::move(volume)}});
++      spdlog::info("Co-op: rebuilding terrain cell {:08X} from another player.",
++                   id);
++      return;
++    }
++    auto &entry = cells[id];
++    Release(id, entry);
++    entry.volume = std::move(volume);
++    entry.failed = false;
++    entry.nextPreparation = {};
++    PublishLoadRecovery(id, entry.volume);
++    spdlog::info("Co-op: stored terrain for unloaded cell {:08X}.", id);
++  } catch (const std::exception &error) {
++    remoteBatch = false;
++    spdlog::warn("Co-op: terrain for cell {:08X}: {}", id, error.what());
++  }
++}
+ } // namespace
+ std::vector<NavigationCell> CaptureNavigation(std::uint32_t worldspaceID) {
+   std::vector<NavigationCell> result;
+@@ -1155,6 +1216,8 @@ void Update(RE::PlayerCharacter *player) {
+                               : nullptr;
+   Grass::SetWorld(grassWorld ? grassWorld->GetFormID() : 0);
+   UI::RefreshPresentation();
++  if (sceneLoaded)
++    ApplyRemoteTerrain();
+   const auto now = BrushRepeat::Clock::now();
+   constexpr auto interval = std::chrono::milliseconds(0);
+   if (!Ready()) {
+@@ -1392,6 +1455,7 @@ void Reset(bool preserveGrass) {
+   brushRepeat = {};
+   strengthClock = {};
+   redoHistory.clear();
++  remoteTerrain.clear();
+   queuedCommand.store(Command::None);
+   CancelPending();
+   for (auto &[id, cell] : cells)
+@@ -1531,4 +1595,34 @@ void Load(SKSE::SerializationInterface *s, std::uint32_t version,
+     for (const auto &brush : entry.volume.edits)
+       nextStroke.store(std::max(nextStroke.load(), brush.stroke + 1));
+ }
++std::vector<std::byte> CoopCellData(RE::FormID id) {
++  const auto found = cells.find(id);
++  if (found == cells.end())
++    return {};
++  try {
++    InitializeDensity(found->second.volume);
++    CheckpointDensity(found->second.volume);
++    return EncodeDensity(found->second.volume);
++  } catch (const std::exception &error) {
++    spdlog::warn("Co-op: terrain cell {:08X} could not be encoded: {}", id,
++                 error.what());
++    return {};
++  }
++}
++bool CoopApply(RE::FormID id, std::vector<std::byte> data) {
++  if (!id)
++    return false;
++  remoteTerrain[id] = std::move(data);
++  return true;
++}
++std::vector<RE::FormID> CoopEditedCells() {
++  std::vector<RE::FormID> result;
++  for (const auto &[id, entry] : cells)
++    result.push_back(id);
++  return result;
++}
++bool CoopQuiet() {
++  return !busy.load() && !CollisionPending() && !pending &&
++         heldBrush.load() == 0;
++}
+ } // namespace SkyBuild::Terrain
+diff --git a/src/terrain/TerrainTool.h b/src/terrain/TerrainTool.h
+index 0ad9cc1..9c9b181 100644
+--- a/src/terrain/TerrainTool.h
++++ b/src/terrain/TerrainTool.h
+@@ -25,4 +25,13 @@ void Reset(bool preserveGrass = false);
+ void Save(SKSE::SerializationInterface *serialization);
+ void Load(SKSE::SerializationInterface *serialization, std::uint32_t version,
+           std::uint32_t length);
++// Co-op bridge (coop/CoopBridge.cpp).
++// The saved form of a cell's edited terrain; empty when it is not edited.
++std::vector<std::byte> CoopCellData(RE::FormID cell);
++// Queues terrain from another player for a cell. Empty data restores the
++// original landscape. Applied on the game thread once SkyBuild is idle.
++bool CoopApply(RE::FormID cell, std::vector<std::byte> data);
++std::vector<RE::FormID> CoopEditedCells();
++// No stroke held, nothing being built or published.
++bool CoopQuiet();
+ } // namespace SkyBuild::Terrain

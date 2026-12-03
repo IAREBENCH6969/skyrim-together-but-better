@@ -20,6 +20,7 @@
 #include <Services/BloodlineService.h>
 #include <Services/RideService.h>
 #include <Services/FastTravelService.h>
+#include <Services/SkyBuildService.h>
 
 #include <es_loader/ESLoader.h>
 
@@ -47,6 +48,7 @@ World::World()
     ctx().emplace<BloodlineService>(*this, m_dispatcher);
     ctx().emplace<RideService>(*this, m_dispatcher);
     ctx().emplace<FastTravelService>(*this, m_dispatcher);
+    ctx().emplace<SkyBuildService>(*this, m_dispatcher);
 
     ESLoader::ESLoader loader;
     // emplace loaded mods into modscomponent.

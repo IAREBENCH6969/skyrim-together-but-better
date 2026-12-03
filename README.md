@@ -4,12 +4,16 @@ An unofficial add-on for [Skyrim Together Reborn](https://github.com/tiltedphoqu
 with extra co-op features. All credit for Skyrim Together goes to the Tilted Phoques team; this repository only adds
 the changes below on top of their `dev` branch, under the same GPL-3.0 license.
 
-**Latest: [v1.3](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.3)**, a small add-on that
+**Latest: [v1.3.1](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.3.1)**, a small add-on that
 installs beside the official Skyrim Together Reborn files and replaces none of them.
 
 ## Features
 
-- **Group fast travel** *(new in v1.3)*: when a party member fast travels from the map, the rest of the party is asked
+- **SkyBuild sync** *(new in v1.3.1)*: with [SkyBuild](https://www.nexusmods.com/skyrimspecialedition/mods/196275)
+  installed, every player sees the houses others build (placing, moving and removing pieces) and the terrain they
+  sculpt. The server keeps the shared builds, so players who join later or after a restart see them too. Needs the
+  co-op `SkyBuild.dll` from the release zip; its source change is in `Tools/skybuild-coop`.
+- **Group fast travel** *(v1.3)*: when a party member fast travels from the map, the rest of the party is asked
   "*Name* fast traveled to *place*. Join them?" Answer with **Join** / **Decline** in the F2 overlay, or press **Y** / **N**
   in game. Joining takes you to their side. It's refused in combat or on a horse, and the offer lapses after a minute.
 - **Ride a horse together** *(v1.2)*: one player rides and steers, a second player presses **E** next to that horse to
@@ -38,10 +42,12 @@ players can't join add-on servers.
   "All in one" file that includes `versionlib-1-7-104-0.bin`.
 - **[Skyrim Together Reborn](https://www.nexusmods.com/skyrimspecialedition/mods/69993)** 1.8.1 or newer, installed and
   working.
+- Optional: **[SkyBuild](https://www.nexusmods.com/skyrimspecialedition/mods/196275)** 0.0.3b for shared building, with
+  the co-op `SkyBuild.dll` from the release zip in place of its own.
 
 ## Download and install
 
-Download `SkyrimTogetherButBetter-v1.3-addon.zip` from the
+Download `SkyrimTogetherButBetter-v1.3.1-addon.zip` from the
 [Releases](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases) page. Full steps for Mod Organizer 2,
 Vortex and manual installs are in the README inside the zip. In short:
 
@@ -55,6 +61,9 @@ Vortex and manual installs are in the README inside the zip. In short:
 
 ## Changelog
 
+- **v1.3.1** (add-on): SkyBuild sync. Houses players build and terrain they sculpt with SkyBuild show up for every
+  player and are kept by the server for players who join later. Ships a co-op build of SkyBuild 0.0.3b's
+  `SkyBuild.dll`, which also fixes SkyBuild failing to load next to Skyrim Together ("failed to create trampoline").
 - **v1.3** (add-on): group fast travel. Party members are offered to join a player who fast traveled from the map
   (overlay Join / Decline, or Y / N in game); joining puts you beside them. The offer waits until the traveler has
   arrived, so you never land at the spot they left. Refused in combat or on a horse.

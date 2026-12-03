@@ -26,6 +26,7 @@
 #include <Services/BloodlineService.h>
 #include <Services/RideService.h>
 #include <Services/FastTravelService.h>
+#include <Services/SkyBuildService.h>
 
 #include <Events/PreUpdateEvent.h>
 #include <Events/UpdateEvent.h>
@@ -65,6 +66,7 @@ World::World()
     ctx().emplace<BloodlineService>(*this, m_dispatcher, m_transport);
     ctx().emplace<RideService>(*this, m_dispatcher, m_transport);
     ctx().emplace<FastTravelService>(*this, m_dispatcher, m_transport);
+    ctx().emplace<SkyBuildService>(*this, m_dispatcher, m_transport);
 
     BehaviorVar::Get()->Init();
 }
