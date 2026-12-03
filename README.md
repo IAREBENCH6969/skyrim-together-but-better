@@ -4,12 +4,15 @@ An unofficial add-on for [Skyrim Together Reborn](https://github.com/tiltedphoqu
 with extra co-op features. All credit for Skyrim Together goes to the Tilted Phoques team; this repository only adds
 the changes below on top of their `dev` branch, under the same GPL-3.0 license.
 
-**Latest: [v1.3.1](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.3.1-addon)**, a small add-on that
+**Latest: [v1.4](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.4)**, a small add-on that
 installs beside the official Skyrim Together Reborn files and replaces none of them.
 
 ## Features
 
-- **SkyBuild sync** *(new in v1.3.1)*: with [SkyBuild](https://www.nexusmods.com/skyrimspecialedition/mods/196275)
+- **Hearthfire house sync** *(new in v1.4)*: the Lakeview Manor, Windstad Manor or Heljarchen Hall you build shows up
+  in the other players' games, and they can walk in and look around. Only the owner can use the building tools on
+  their plot. When a player leaves the session, their own game's plots go back exactly as they were.
+- **SkyBuild sync** *(v1.3.1)*: with [SkyBuild](https://www.nexusmods.com/skyrimspecialedition/mods/196275)
   installed, every player sees the houses others build (placing, moving and removing pieces) and the terrain they
   sculpt. The server keeps the shared builds, so players who join later or after a restart see them too. Needs the
   co-op `SkyBuild.dll` from the release zip; its source change is in `Tools/skybuild-coop`.
@@ -47,7 +50,7 @@ players can't join add-on servers.
 
 ## Download and install
 
-Download `SkyrimTogetherButBetter-v1.3.1-addon.zip` from the
+Download `SkyrimTogetherButBetter-v1.4-addon.zip` from the
 [Releases](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases) page. Full steps for Mod Organizer 2,
 Vortex and manual installs are in the README inside the zip. In short:
 
@@ -61,6 +64,10 @@ Vortex and manual installs are in the README inside the zip. In short:
 
 ## Changelog
 
+- **v1.4** (add-on): Hearthfire house sync. Each player's built Hearthfire house shows up in the other players' games
+  (enter through the door, see the rooms and furniture the owner built). Other players can't use the owner's
+  workbenches, and the house quests are no longer shared through quest sync. A guest's plots are put back when they
+  disconnect, and the server remembers houses in `hearthfire_houses.bin`. Also includes the v1.3.1 SkyBuild sync.
 - **v1.3.1** (add-on): SkyBuild sync. Houses players build and terrain they sculpt with SkyBuild show up for every
   player and are kept by the server for players who join later. Ships a co-op build of SkyBuild 0.0.3b's
   `SkyBuild.dll`, which also fixes SkyBuild failing to load next to Skyrim Together ("failed to create trampoline").
