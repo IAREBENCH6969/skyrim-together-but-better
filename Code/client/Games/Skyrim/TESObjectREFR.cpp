@@ -1078,6 +1078,10 @@ bool TP_MAKE_THISCALL(HookActivate, TESObjectREFR, TESObjectREFR* apActivator, u
     if (pActivator && pActivator == PlayerCharacter::Get() && World::Get().GetRideService().HandleActivate(apThis))
         return true;
 
+    // Another player's Hearthfire house shown in this game: its drafting table and workbenches aren't ours to use.
+    if (pActivator && pActivator == PlayerCharacter::Get() && World::Get().GetHearthfireService().BlockActivation(apThis))
+        return false;
+
     // Exclude books from activation since only reading them removes them from the cell
     // Note: Books are now unsynced 
     if (pActivator && apThis->baseForm->formType != FormType::Book)

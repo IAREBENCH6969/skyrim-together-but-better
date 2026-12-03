@@ -61,6 +61,7 @@ enum ClientOpcode : unsigned char
     kRideRequest,
     kFastTravelRequest,
     kSkyBuildRequest,
+    kHearthfireRequest,
     kClientOpcodeMax
 };
 
@@ -129,5 +130,6 @@ enum ServerOpcode : unsigned char
     kNotifyRide,
     kNotifyFastTravel,
     kNotifySkyBuild,
+    kNotifyHearthfire,
     kServerOpcodeMax
 };

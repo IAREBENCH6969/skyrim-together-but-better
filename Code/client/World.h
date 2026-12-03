@@ -8,6 +8,7 @@
 #include <Services/RideService.h>
 #include <Services/FastTravelService.h>
 #include <Services/SkyBuildService.h>
+#include <Services/HearthfireService.h>
 #include <Services/CharacterService.h>
 #include <Services/OverlayService.h>
 #include <Services/CharacterService.h>
@@ -36,6 +37,7 @@ struct World : entt::registry
     RideService& GetRideService() noexcept { return ctx().at<RideService>(); }
     FastTravelService& GetFastTravelService() noexcept { return ctx().at<FastTravelService>(); }
     SkyBuildService& GetSkyBuildService() noexcept { return ctx().at<SkyBuildService>(); }
+    HearthfireService& GetHearthfireService() noexcept { return ctx().at<HearthfireService>(); }
     CharacterService& GetCharacterService() noexcept { return ctx().at<CharacterService>(); }
     const CharacterService& GetCharacterService() const noexcept { return ctx().at<const CharacterService>(); }
     OverlayService& GetOverlayService() noexcept { return ctx().at<OverlayService>(); }

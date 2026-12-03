@@ -619,13 +619,27 @@ static constexpr std::array kNonSyncableQuestIds = std::to_array<uint32_t>({
     0xF2593 // Skill experience quest
 });
 
+// Hearthfire's houses (HearthFires.esm base ids): BYOHHouseBuilding, BYOHHouseFalkreath, BYOHHouseHjaalmarch,
+// BYOHHousePale. Each player owns and builds their own; HearthfireService shows the others' houses instead.
+static constexpr std::array kHearthfireHouseQuestIds = std::to_array<uint32_t>({0x305D, 0x305E, 0xBE09, 0x10BEE});
+
+static bool IsHearthfireHouseQuest(TESQuest* apQuest)
+{
+    const Mod* pHearthFires = ModManager::Get()->GetByName("HearthFires.esm");
+    if (!pHearthFires || !pHearthFires->IsLoaded())
+        return false;
+    return std::any_of(kHearthfireHouseQuestIds.begin(), kHearthfireHouseQuestIds.end(),
+                       [&](uint32_t aId) { return pHearthFires->GetFormId(aId) == apQuest->formID; });
+}
+
 bool QuestService::IsNonSyncableQuest(TESQuest* apQuest)
 {
     // Quests with no quest stages are never synced. Most TESQues::Type:: quests should
     // be synced, including Type::None and Type::Miscellaneous, but there are a few
     // known exceptions that should be excluded that are in the table.
     return    apQuest->stages.Empty() 
-           || std::find(kNonSyncableQuestIds.begin(), kNonSyncableQuestIds.end(), apQuest->formID) != kNonSyncableQuestIds.end();
+           || std::find(kNonSyncableQuestIds.begin(), kNonSyncableQuestIds.end(), apQuest->formID) != kNonSyncableQuestIds.end()
+           || IsHearthfireHouseQuest(apQuest);
 }
 
 void QuestService::DebugDumpQuests()
