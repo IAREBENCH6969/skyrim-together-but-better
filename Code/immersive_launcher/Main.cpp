@@ -54,8 +54,8 @@ int main(int argc, char** argv)
         return -1;
     }
 
-    // libcef.dll is delay-loaded: as a separate Mod Organizer mod, the add-on's folder has no copy of it yet.
-    if (!loader::EnsureOfficialRuntimeFiles())
+    // libcef.dll is delay-loaded and comes from the official Skyrim Together Reborn files; check they are there.
+    if (!loader::CheckOfficialRuntimeFiles())
         return -1;
 
     PreloadSystemDlls();

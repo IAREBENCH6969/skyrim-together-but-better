@@ -13,7 +13,7 @@ local function build_launcher()
         "/LAST:.zdata",
         "/SUBSYSTEM:WINDOWS",
         "/ENTRY:mainCRTStartup",
-        -- The add-on may start from a folder without the official CEF runtime: main() copies it in first.
+        -- libcef.dll comes from the official Skyrim Together Reborn files: main() checks they are there first.
         "/DELAYLOAD:libcef.dll", { force = true })
     add_includedirs(
         ".",

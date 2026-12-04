@@ -7,6 +7,9 @@ target("TPProcess")
 
     if is_plat("windows") then
         add_ldflags("/subsystem:windows")
+        -- libcef.dll comes from the official Skyrim Together Reborn folder (see main.cpp).
+        add_ldflags("/DELAYLOAD:libcef.dll", { force = true })
+        add_syslinks("delayimp")
     end
 
     add_includedirs(
