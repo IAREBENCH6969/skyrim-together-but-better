@@ -220,14 +220,32 @@ SteamCallback<kCallbackLobbyEnter, 24, void (*)(void*)> s_lobbyEnter{&OnLobbyEnt
 SteamCallback<kCallbackLobbyCreated, 16, void (*)(void*)> s_lobbyCreated{&OnLobbyCreated};
 SteamCallback<kCallbackSessionRequest, 136, void (*)(void*)> s_sessionRequest{&OnSessionRequest};
 
-bool IsLoopbackEndpoint(const std::string& acEndpoint, uint16_t& aPort) noexcept
+bool IsLocalEndpoint(const std::string& acEndpoint, uint16_t& aPort) noexcept
 {
     const auto cColon = acEndpoint.rfind(':');
     const std::string cHost = cColon == std::string::npos ? acEndpoint : acEndpoint.substr(0, cColon);
     aPort = 10578;
     if (cColon != std::string::npos)
         aPort = static_cast<uint16_t>(std::strtoul(acEndpoint.c_str() + cColon + 1, nullptr, 10));
-    return cHost == "127.0.0.1" || cHost == "localhost" || cHost == "[::1]";
+    if (cHost == "127.0.0.1" || cHost == "localhost" || cHost == "[::1]")
+        return true;
+
+    // One of this PC's own addresses (LAN, Radmin, Hamachi...): the server still runs here. If a UDP socket can bind
+    // to the address, it belongs to a local adapter.
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    unsigned int octets[4]{};
+    char trailing{};
+    if (sscanf_s(cHost.c_str(), "%u.%u.%u.%u%c", &octets[0], &octets[1], &octets[2], &octets[3], &trailing, 1) != 4 || octets[0] > 255 ||
+        octets[1] > 255 || octets[2] > 255 || octets[3] > 255)
+        return false;
+    address.sin_addr.s_addr = htonl(octets[0] << 24 | octets[1] << 16 | octets[2] << 8 | octets[3]);
+    SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock == INVALID_SOCKET)
+        return false;
+    const bool cLocal = bind(sock, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0;
+    closesocket(sock);
+    return cLocal;
 }
 
 SOCKET OpenLoopbackSocket(uint16_t aPort) noexcept
@@ -417,10 +435,10 @@ SteamJoinService::~SteamJoinService() noexcept
 void SteamJoinService::OnConnected(const ConnectedEvent&) noexcept
 {
     uint16_t port = 0;
-    if (!m_available || m_joining || m_hosting || !IsLoopbackEndpoint(m_transport.GetEndpoint(), port))
+    if (!m_available || m_joining || m_hosting || !IsLocalEndpoint(m_transport.GetEndpoint(), port))
         return;
 
-    // Connected to a server on this PC: this player hosts, so friends may join through Steam.
+    // Connected to a server on this PC (by 127.0.0.1 or one of its own addresses): this player hosts, so friends may join through Steam.
     StartHosting(port);
 }
 
