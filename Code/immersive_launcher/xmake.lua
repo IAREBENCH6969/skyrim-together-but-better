@@ -12,7 +12,9 @@ local function build_launcher()
         "/INCREMENTAL:NO",
         "/LAST:.zdata",
         "/SUBSYSTEM:WINDOWS",
-        "/ENTRY:mainCRTStartup", { force = true })
+        "/ENTRY:mainCRTStartup",
+        -- The add-on may start from a folder without the official CEF runtime: main() copies it in first.
+        "/DELAYLOAD:libcef.dll", { force = true })
     add_includedirs(
         ".",
         "../",

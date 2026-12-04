@@ -7,6 +7,7 @@
 
 #include "utils/ComUtils.h"
 #include "script_extender/SEMemoryBlock.h"
+#include "loader/RuntimeFiles.h"
 
 #include <TiltedCore/Platform.hpp>
 
@@ -52,6 +53,10 @@ int main(int argc, char** argv)
         Die(L"Failed to pre-reserve script extender zone.\nAsk Force!");
         return -1;
     }
+
+    // libcef.dll is delay-loaded: as a separate Mod Organizer mod, the add-on's folder has no copy of it yet.
+    if (!loader::EnsureOfficialRuntimeFiles())
+        return -1;
 
     PreloadSystemDlls();
     CoreStubsInit();

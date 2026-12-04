@@ -24,7 +24,7 @@ extern void InstallStartHook();
 extern void RunTiltedApp();
 extern void RunTiltedInit(const std::filesystem::path& acGamePath, const TiltedPhoques::String& aExeVersion);
 
-// Defined in EarlyLoad.dll
+// Defined in EarlyLoadButBetter.dll (ImmersiveElf)
 bool __declspec(dllimport) EarlyInstallSucceeded();
 
 HICON g_SharedWindowIcon = nullptr;
