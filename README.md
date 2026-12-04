@@ -4,7 +4,7 @@ An unofficial add-on for [Skyrim Together Reborn](https://github.com/tiltedphoqu
 with extra co-op features. All credit for Skyrim Together goes to the Tilted Phoques team; this repository only adds
 the changes below on top of their `dev` branch, under the same GPL-3.0 license.
 
-**Latest: [v1.4.1](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.4.1)**, a small add-on that
+**Latest: [v1.4.2](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.4.2-addon)**, a small add-on that
 installs beside the official Skyrim Together Reborn files and replaces none of them.
 
 ## Features
@@ -50,26 +50,29 @@ players can't join add-on servers.
 
 ## Download and install
 
-Download `SkyrimTogetherButBetter-v1.4.1-addon.zip` from the
+Download `SkyrimTogetherButBetter-v1.4.2-addon.zip` from the
 [Releases](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases) page. Full steps for Mod Organizer 2,
 Vortex and manual installs are in the README inside the zip. In short:
 
 1. Install Skyrim Together Reborn the normal way and check it starts.
-2. Install the add-on. In MO2, either install the zip as its own mod placed below Skyrim Together Reborn, or install it
-   under the same mod name and choose **Merge**. With Vortex or by hand, its files go into the same
-   `SkyrimTogetherReborn` folder. Nothing official is overwritten; the add-on's files have their own names:
-   `SkyrimTogetherButBetter.exe`, `EarlyLoadButBetter.dll`, `TPProcessButBetter.exe`,
-   `SkyrimTogetherButBetterServer.exe`, `STServerButBetter.dll` and the `UIButBetter` folder. As its own MO2 mod, the
-   first start copies the browser files it needs (`libcef.dll` and friends) from your Skyrim Together Reborn mod.
+2. Install the add-on. In MO2, install the zip as its own mod and tick it, next to the ticked Skyrim Together Reborn
+   mod; nothing is copied or merged, the add-on uses the official files where they are. With Vortex or by hand, its
+   files go into the same `SkyrimTogetherReborn` folder. Nothing official is overwritten; the add-on's files have
+   their own names: `SkyrimTogetherButBetter.exe`, `EarlyLoadButBetter.dll`, `TPProcessButBetter.exe`,
+   `SkyrimTogetherButBetterServer.exe`, `STServerButBetter.dll` and the `UIButBetter` folder.
 3. Start the game with **SkyrimTogetherButBetter.exe**, and host with **SkyrimTogetherButBetterServer.exe**.
    The official `SkyrimTogether.exe` still starts plain Skyrim Together.
 
 ## Changelog
 
+- **v1.4.2** (add-on): nothing is copied any more. Installed as its own Mod Organizer 2 mod, v1.4.1 copied the
+  browser files (`libcef.dll` and friends) from Skyrim Together Reborn into its own folder on the first start; v1.4.2
+  uses them where they are, and still needs Skyrim Together Reborn installed (it says so if it isn't). No gameplay
+  changes, but the server only accepts the exact same build, so every player and the host need v1.4.2.
 - **v1.4.1** (add-on): installed as its own Mod Organizer 2 mod, v1.4 did nothing when started, because
   `libcef.dll` and `EarlyLoad.dll` weren't next to it. The add-on now has its own `EarlyLoadButBetter.dll`, loads
   `libcef.dll` late, and on the first start copies the browser files from the user's Skyrim Together Reborn install
-  (or explains what's missing). No gameplay changes; v1.4 and v1.4.1 play together.
+  (or explains what's missing).
 - **v1.4** (add-on): Hearthfire house sync. Each player's built Hearthfire house shows up in the other players' games
   (enter through the door, see the rooms and furniture the owner built). Other players can't use the owner's
   workbenches, and the house quests are no longer shared through quest sync. A guest's plots are put back when they
