@@ -41,6 +41,10 @@ struct RideSyncWindow
     RideSyncStat Speed;        // the horse's
     RideSyncStat Turn;         // the horse's, degrees per second
     uint32_t LatePlaced{};     // frames placed again after the horse moved (see OnActorProcessed)
+    // Animation: both riders play the same riding clips, so in step their skeletons (from their own roots) match.
+    RideSyncStat PoseDiff;     // passenger's bones vs the driver's, each from its own root, mean per bone
+    RideSyncStat RiderBob;     // passenger's pelvis vs the horse's back under the seat: change from frame to frame
+    RideSyncStat DriverBob;    // the same for the driver (the reference: the game keeps a rider on their horse)
 
     void Merge(const RideSyncWindow& acOther) noexcept;
 };
@@ -123,8 +127,8 @@ struct RideService
     // its mount package meanwhile, and none of those tries should ask the server for the horse again.
     [[nodiscard]] bool IsGivingUpMount(uint32_t aMountId) const noexcept { return m_lostMount.Active && m_lostMount.MountId == aMountId; }
 
-    // Diagnostics: 3 (default) the placement described above with the driver's copy held to the horse's (PinRider), 1 the
-    // same without that, 0 the one before both (horse root, no priority snapshots, no shared timeline); for before/after
+    // Diagnostics: 3 (default) the placement described above with the driver's copy held to the horse's (PinRider)
+    // and the passenger playing the horse copy's own gait events (ForwardHorseEvent), 1 the same without those, 0 the one before both (horse root, no priority snapshots, no shared timeline); for before/after
     // measurements. 2 is 1 plus the late placement (OnActorProcessed), off by default:
     // the game runs actor updates, and our UpdateEvent, on changing worker threads, so placing a passenger from another
     // actor's update can't be shown to be race-free, and it measured no better. LogSyncSummary logs the [RideSync]
@@ -222,6 +226,9 @@ private:
         // Locomotion events already sent to the passenger's riding pose (see SyncLocomotion).
         bool Moving{};
         SteadyFlag Sprinting{};
+        // When the horse copy last played a gait event of its own (see ForwardHorseEvent): the passenger then takes the
+        // horse's events instead of guessing them from its speed.
+        std::chrono::steady_clock::time_point HorseEventAt{};
         // Jitter stats (logged every few seconds): the passenger's root relative to the driver's root, in the horse's
         // axes, as drawn.
         NiPoint3 LastPlaced{};
@@ -289,6 +296,9 @@ private:
         bool HasPrevError{};
         bool HasPrevDriver{};
         bool HasPrevHorseYaw{};
+        float PrevRiderBob{};
+        float PrevDriverBob{};
+        bool HasPrevBob{};
         std::chrono::steady_clock::time_point PrevMeasure{};
         RideSyncWindow Sync{};
         std::chrono::steady_clock::time_point SyncSince{};
@@ -358,7 +368,9 @@ private:
 
     void TryBoard(Actor* apMount) noexcept;
     void TryBoardNearby() noexcept;
-    void SendLeave() noexcept;
+    void SendLeave(const char* acpWhy) noexcept;
+    // A remote horse copy played a gait event: its passengers play it in the same frame (sync mode 3).
+    void ForwardHorseEvent(uint32_t aMountFormId, const char* acpEventName) noexcept;
     void UpdateSeats() noexcept;
     void WatchLocalSeat() noexcept;
     void PlaceOnHorse(Actor* apPassenger, Actor* apMount, uint32_t aDriverId, Seat& aSeat) noexcept;

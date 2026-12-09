@@ -11,4 +11,6 @@ struct RemoteAnimationComponent
     ActionEvent LastProcessedAction;
     uint32_t ReplayCount;
     bool ResetAnimationGraphForReplay{false};
+    // Frames a refused mount (HorseEnter) has been tried again, see AnimationSystem::Update.
+    uint32_t MountRetries{0};
 };

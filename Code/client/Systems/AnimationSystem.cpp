@@ -22,6 +22,12 @@
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESWorldSpace.h>
 
+namespace
+{
+// About 5 s at 60 frames per second.
+constexpr uint32_t kMountRetryFrames = 300;
+}
+
 void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationComponent& aAnimationComponent, const uint64_t aTick) noexcept
 {
     auto& actions = aAnimationComponent.TimePoints;
@@ -63,6 +69,21 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         actionData.someFlag = ((first.Type & 0x4) != 0) ? 1 : 0;
 
         const auto result = ActorMediator::Get()->ForceAction(&actionData);
+
+        // Getting on a horse can be refused for a moment: when two players got on together, this copy of the horse
+        // may still hold our own player, who is being taken off it (the other player got the reins). Try again for a
+        // while instead of leaving the rider's copy standing beside the horse for good. (Not a passenger: the ride seats
+        // them itself, see RideService.)
+        if (!result && std::strcmp(first.EventName.c_str(), "HorseEnter") == 0 && !RideService::IsSeated(apActor->formID) &&
+            aAnimationComponent.MountRetries < kMountRetryFrames)
+        {
+            if (aAnimationComponent.MountRetries++ % 30 == 0)
+                spdlog::info("[RideService]: copy {:X} HorseEnter refused, trying again ({})", apActor->formID, aAnimationComponent.MountRetries);
+            return;
+        }
+        if (std::strcmp(first.EventName.c_str(), "HorseEnter") == 0 && aAnimationComponent.MountRetries > 0)
+            spdlog::info("[RideService]: copy {:X} HorseEnter {} after {} tries", apActor->formID, result ? "accepted" : "given up", aAnimationComponent.MountRetries);
+        aAnimationComponent.MountRetries = 0;
 
         // Getting on or off a horse: the game moves the rider itself, see RideService::IsMounting.
         if (result)

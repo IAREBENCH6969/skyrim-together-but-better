@@ -81,10 +81,16 @@ constexpr const char* kCartSitEvent = "IdleCartTravelPlayerEnterInstant";
 // Leaving the riding state, then back to the default state.
 constexpr const char* kRiderStandEvent = "HorseExitOut";
 constexpr const char* kStandEvent = "IdleForceDefaultState";
+constexpr auto kRiderPoseRetry = 1s;
+// After a gait event of the horse copy, its speed doesn't send the passenger's for this long (see ForwardHorseEvent).
+constexpr auto kHorseEventLead = 10s;
 // The driver's riding-state variables, copied to the passenger every frame so that both play the same animation.
 constexpr const char* kRiderFloatVariables[] = {"Speed", "Direction", "TurnDelta", "HorseSpeedSampled"};
 constexpr const char* kRiderIntVariables[] = {"iSyncIdleLocomotion", "iSyncForwardState", "iSyncTurnDirection", "iSyncSprintState"};
 constexpr const char* kRiderBoolVariables[] = {"IsSprinting", "IsMoving"};
+// The bones whose places (from the actor's root) [RideSync] compares between the passenger and the driver.
+constexpr const char* kPoseCompareBones[] = {"NPC Pelvis [Pelv]", "NPC Spine2 [Spn2]", "NPC Head [Head]", "NPC L Hand [LHnd]",
+                                            "NPC R Hand [RHnd]", "NPC L Calf [LClf]", "NPC R Calf [RClf]"};
 // Getting on: the rider's own mount animation can't be used (played without the horse's half, it crouches and drops
 // into the riding state after about 0.6 s, the body sprawled across the horse meanwhile). So the passenger steps to the
 // horse's left side standing (kClimbStepLength, turning to face where the horse faces), then, in the riding pose, is
@@ -206,6 +212,8 @@ struct RiderPin
     bool Has{};
 };
 std::unordered_map<uint32_t, RiderPin> s_riderPins;
+// Logs the animation events the riders and the horse play ([RideAnim]).
+std::atomic<bool> s_animTrace{true};
 // How fast the pinned seat follows the snapshots (per 60 Hz frame), and where a rider's root can be on a horse at all:
 // outside that the rider is getting on or off, and the snapshots move them as they are.
 constexpr float kPinSmoothing = 0.08f;
@@ -618,10 +626,11 @@ void LogSyncWindow(const char* acpWhat, const RideSyncWindow& acWindow) noexcept
     (void)cRad;
     spdlog::info("[RideSync] {} frames {} speed {:.0f} turn {:.0f} deg/s | seat error mean {:.2f} max {:.2f} | jitter mean {:.2f} max {:.2f} | "
                  "heading error mean {:.2f} max {:.2f} deg | driver-on-horse jitter mean {:.2f} max {:.2f} | passenger-vs-driver jitter mean {:.2f} "
-                 "max {:.2f} | late placed {}",
+                 "max {:.2f} | late placed {} | anim pose diff mean {:.2f} max {:.2f} | passenger bob {:.2f} max {:.2f} | driver bob {:.2f} max {:.2f}",
                  acpWhat, acWindow.Error.Count, acWindow.Speed.Mean(), acWindow.Turn.Mean(), acWindow.Error.Mean(), acWindow.Error.Max, acWindow.Jitter.Mean(),
                  acWindow.Jitter.Max, acWindow.Yaw.Mean(), acWindow.Yaw.Max, acWindow.DriverJitter.Mean(), acWindow.DriverJitter.Max, acWindow.PairJitter.Mean(),
-                 acWindow.PairJitter.Max, acWindow.LatePlaced);
+                 acWindow.PairJitter.Max, acWindow.LatePlaced, acWindow.PoseDiff.Mean(), acWindow.PoseDiff.Max, acWindow.RiderBob.Mean(), acWindow.RiderBob.Max,
+                 acWindow.DriverBob.Mean(), acWindow.DriverBob.Max);
 }
 
 // The game's Actor.Dismount (refused while a mount animation plays).
@@ -664,6 +673,9 @@ void RideSyncWindow::Merge(const RideSyncWindow& acOther) noexcept
     merge(PairJitter, acOther.PairJitter);
     merge(Speed, acOther.Speed);
     merge(Turn, acOther.Turn);
+    merge(PoseDiff, acOther.PoseDiff);
+    merge(RiderBob, acOther.RiderBob);
+    merge(DriverBob, acOther.DriverBob);
     LatePlaced += acOther.LatePlaced;
 }
 
@@ -714,7 +726,7 @@ uint32_t RideService::RiddenMountOf(uint32_t aRiderFormId) noexcept
 
 void RideService::PinRider(Actor* apRider, Actor* apMount) noexcept
 {
-    if (!apRider || !apMount || s_syncMode.load(std::memory_order_relaxed) != 3)
+    if (!apRider || !apMount || s_syncMode.load(std::memory_order_relaxed) < 3)
         return;
     // Both were just played back on the horse's timeline: where the snapshots put the rider on the horse.
     const float cHeading = apMount->rotation.z;
@@ -782,10 +794,53 @@ bool RideService::IsMounting(uint32_t aFormId) noexcept
 
 void RideService::OnRemoteAction(uint32_t aFormId, const char* acpEventName) noexcept
 {
+    if (acpEventName && *acpEventName)
+        World::Get().GetRideService().ForwardHorseEvent(aFormId, acpEventName);
+    if (acpEventName && *acpEventName && s_animTrace.load(std::memory_order_relaxed))
+    {
+        for (const auto& [riderId, mountId] : s_riderMounts)
+        {
+            if (riderId == aFormId || mountId == aFormId)
+                spdlog::info("[RideAnim] {} {:X} plays {}", riderId == aFormId ? "driver" : "horse", aFormId, acpEventName);
+        }
+    }
     if (!acpEventName || (std::strcmp(acpEventName, "HorseEnter") != 0 && std::strcmp(acpEventName, "HorseExit") != 0))
         return;
     s_mountingUntil[aFormId] = std::chrono::steady_clock::now() + kRiderMountHold;
     spdlog::info("[RideService]: copy {:X} plays {}; its owner's position waits until it's done", aFormId, acpEventName);
+}
+
+void RideService::ForwardHorseEvent(uint32_t aMountFormId, const char* acpEventName) noexcept
+{
+    if (s_syncMode.load(std::memory_order_relaxed) < 3)
+        return;
+    const bool cMoveStart = std::strcmp(acpEventName, "moveStart") == 0;
+    const bool cMoveStop = std::strcmp(acpEventName, "moveStop") == 0;
+    const bool cSprintStart = std::strcmp(acpEventName, "SprintStart") == 0;
+    const bool cSprintStop = std::strcmp(acpEventName, "SprintStop") == 0;
+    if (!cMoveStart && !cMoveStop && !cSprintStart && !cSprintStop)
+        return;
+    const auto cNow = std::chrono::steady_clock::now();
+    for (auto itor = m_seats.begin(); itor != m_seats.end(); ++itor)
+    {
+        Seat& seat = itor.value();
+        if (seat.SeatedMountFormId != aMountFormId || seat.Phase != SeatPhase::Seated || !seat.RiderPose)
+            continue;
+        Actor* pPassenger = Cast<Actor>(TESForm::GetById(seat.SeatedFormId));
+        if (!pPassenger)
+            continue;
+        seat.HorseEventAt = cNow;
+        if (cMoveStart || cMoveStop)
+            seat.Moving = cMoveStart;
+        else
+        {
+            seat.Sprinting.Value = seat.Sprinting.Candidate = cSprintStart;
+            seat.Sprinting.Since = cNow;
+        }
+        const bool cAccepted = SendForcedAnimationEvent(pPassenger, acpEventName);
+        if (s_animTrace.load(std::memory_order_relaxed))
+            spdlog::info("[RideAnim] passenger {:X} {} with the horse: {}", pPassenger->formID, acpEventName, cAccepted);
+    }
 }
 
 bool RideService::HoldsInPlace(const Actor* apActor) noexcept
@@ -1044,7 +1099,7 @@ void RideService::OnUpdate(const UpdateEvent& acEvent) noexcept
     if (cPressed && PlayerIsInGame())
     {
         if (IsLocalPassenger())
-            SendLeave();
+            SendLeave("E pressed");
         else if (!LocalSeat())
             TryBoardNearby();
     }
@@ -1114,10 +1169,11 @@ void RideService::TryBoard(Actor* apMount) noexcept
     spdlog::info("[RideService]: asking for the seat behind the rider of horse {:X}", cMountId);
 }
 
-void RideService::SendLeave() noexcept
+void RideService::SendLeave(const char* acpWhy) noexcept
 {
     if (m_leaveSent)
         return;
+    spdlog::info("[RideService]: getting off ({})", acpWhy);
     m_leaveSent = true;
     // The game activates on the key's release, after the ride ended: that E must not climb back on.
     m_nextBoardAllowed = std::chrono::steady_clock::now() + kBoardCooldown;
@@ -1671,10 +1727,15 @@ NiPoint3 RideService::GroundBeside(Actor* apMount, const Seat& acSeat) const noe
 void RideService::Sit(Actor* apPassenger, Seat& aSeat) noexcept
 {
     aSeat.RiderPose = SendForcedAnimationEvent(apPassenger, kRiderSitEvent);
+    const bool cFirstTry = aSeat.RiderPose;
+    // The local player's graph refuses the riding state straight from the end of the mount clip: from the default
+    // state it takes it (else the cart idle below, which doesn't move with the horse's gait at all).
+    if (!aSeat.RiderPose && SendForcedAnimationEvent(apPassenger, kStandEvent))
+        aSeat.RiderPose = SendForcedAnimationEvent(apPassenger, kRiderSitEvent);
     const bool cCartAccepted = aSeat.RiderPose ? false : SendForcedAnimationEvent(apPassenger, kCartSitEvent);
     ResetSeatedPose(aSeat);
-    spdlog::info("[RideService]: {:X} sits {}", apPassenger->formID,
-                 aSeat.RiderPose ? "astride (riding pose)" : (cCartAccepted ? "on the cart idle (riding pose refused)" : "nowhere: both sitting poses refused"));
+    spdlog::info("[RideService]: {:X} sits {} (first try {})", apPassenger->formID,
+                 aSeat.RiderPose ? "astride (riding pose)" : (cCartAccepted ? "on the cart idle (riding pose refused)" : "nowhere: both sitting poses refused"), cFirstTry);
 }
 
 void RideService::ResetSeatedPose(Seat& aSeat) noexcept
@@ -1695,6 +1756,18 @@ void RideService::KeepPose(Actor* apPassenger, Actor* apMount, uint32_t aDriverI
 {
     const auto cNow = std::chrono::steady_clock::now();
 
+    // Stuck on the cart idle: try the riding pose again now and then (see Sit).
+    if (!aSeat.RiderPose && cNow - aSeat.LastSitEvent > kRiderPoseRetry)
+    {
+        aSeat.LastSitEvent = cNow;
+        if (SendForcedAnimationEvent(apPassenger, kRiderSitEvent))
+        {
+            aSeat.RiderPose = true;
+            ResetSeatedPose(aSeat);
+            spdlog::info("[RideService]: {:X} sits astride (riding pose) now", apPassenger->formID);
+        }
+    }
+
     if (aSeat.RiderPose)
     {
         // Same animation as the driver: their riding-state variables, and the horse's moves as events (the riding
@@ -1705,18 +1778,24 @@ void RideService::KeepPose(Actor* apPassenger, Actor* apMount, uint32_t aDriverI
 
         const float cSpeed = GetFloatVariable(apMount, "Speed");
         const bool cSprinting = GetBoolVariable(apMount, "IsSprinting");
-        if (!aSeat.Moving && cSpeed > kMoveStartSpeed)
+        // A horse copy whose own gait events reach us (ForwardHorseEvent) leads; its speed only covers a missed one.
+        const bool cFollowsHorse = s_syncMode.load(std::memory_order_relaxed) >= 3 && cNow - aSeat.HorseEventAt < kHorseEventLead;
+        if (cFollowsHorse)
+        {
+        }
+        else if (!aSeat.Moving && cSpeed > kMoveStartSpeed)
         {
             aSeat.Moving = true;
-            SendForcedAnimationEvent(apPassenger, "moveStart");
+            spdlog::info("[RideAnim] passenger {:X} moveStart: {}", apPassenger->formID, SendForcedAnimationEvent(apPassenger, "moveStart"));
         }
         else if (aSeat.Moving && cSpeed < kMoveStopSpeed)
         {
             aSeat.Moving = false;
-            SendForcedAnimationEvent(apPassenger, "moveStop");
+            spdlog::info("[RideAnim] passenger {:X} moveStop: {}", apPassenger->formID, SendForcedAnimationEvent(apPassenger, "moveStop"));
         }
-        if (aSeat.Sprinting.Update(cSprinting, cNow, kSprintHold))
-            SendForcedAnimationEvent(apPassenger, aSeat.Sprinting.Value ? "SprintStart" : "SprintStop");
+        if (!cFollowsHorse && aSeat.Sprinting.Update(cSprinting, cNow, kSprintHold))
+            spdlog::info("[RideAnim] passenger {:X} {}: {}", apPassenger->formID, aSeat.Sprinting.Value ? "SprintStart" : "SprintStop",
+                         SendForcedAnimationEvent(apPassenger, aSeat.Sprinting.Value ? "SprintStart" : "SprintStop"));
     }
 
     // Sit again only if the pose dropped out of the seat: sending the sit event while seated restarts the pose.
@@ -1796,6 +1875,35 @@ void RideService::LogSeatStats(Actor* apPassenger, Actor* apMount, uint32_t aDri
                  cHasDriverBody ? WrapAngle(driverHeading - apMount->rotation.z) * cDegrees : 999.f, aSeat.IdleYaw * cDegrees,
                  aSeat.RiderPose ? "riding" : "cart", WrapAngle(apPassenger->rotation.z - apMount->rotation.z) * cDegrees,
                  TakePoseMotion(aSeat.Pose.MotionSum, aSeat.Pose.Frames));
+    {
+        // The riding-state variables of both riders and the horse, to see which the graphs keep.
+        const auto vars = [](Actor* apActor) -> std::string
+        {
+            if (!apActor)
+                return "none";
+            std::string out;
+            for (const char* cpName : kRiderFloatVariables)
+            {
+                BSFixedString name(cpName);
+                float value = 0.f;
+                out += apActor->animationGraphHolder.GetVariableFloat(&name, &value) ? fmt::format("{} {:.1f} ", cpName, value) : fmt::format("{} - ", cpName);
+            }
+            for (const char* cpName : kRiderIntVariables)
+            {
+                BSFixedString name(cpName);
+                uint32_t value = 0;
+                out += apActor->animationGraphHolder.GetVariableInt(&name, &value) ? fmt::format("{} {} ", cpName, value) : fmt::format("{} - ", cpName);
+            }
+            for (const char* cpName : kRiderBoolVariables)
+            {
+                BSFixedString name(cpName);
+                bool value = false;
+                out += apActor->animationGraphHolder.GetVariableBool(&name, &value) ? fmt::format("{} {} ", cpName, value) : fmt::format("{} - ", cpName);
+            }
+            return out;
+        };
+        spdlog::info("[RideService] vars {:X}: passenger [{}] driver [{}] horse [{}]", apPassenger->formID, vars(apPassenger), vars(pDriver), vars(apMount));
+    }
 
     aSeat.LastStats = cNow;
     aSeat.StatCount = 0.0;
@@ -2317,9 +2425,47 @@ void RideService::MeasureSync(Actor* apPassenger, Actor* apMount, Seat& aSeat) n
         aSeat.PrevDriverLocal = cDriverLocal;
         aSeat.PrevPair = cPair;
         aSeat.HasPrevDriver = true;
+
+        // Animation: the same bones of both riders, each from its own root in the horse's axes.
+        float diffSum = 0.f;
+        int diffCount = 0;
+        for (const char* cpBone : kPoseCompareBones)
+        {
+            NiPoint3 a, b;
+            if (NodePosition(apPassenger, cpBone, a) && NodePosition(pDriver, cpBone, b))
+            {
+                diffSum += Length(ToLocal(a - passengerRoot, horseYaw) - ToLocal(b - driverRoot, horseYaw));
+                ++diffCount;
+            }
+        }
+        if (diffCount)
+            frame.PoseDiff.Add(diffSum / diffCount);
+
+        // Each rider's pelvis against the horse's back under the seat: steady when the rider bobs with the horse.
+        NiPoint3 passengerHip, driverHip;
+        if (aSeat.SeatBone && NodePosition(apPassenger, kHipNode, passengerHip) && NodePosition(pDriver, kHipNode, driverHip))
+        {
+            const float cBack = WorldTranslate(aSeat.SeatBone).z;
+            const float cRiderBob = passengerHip.z - cBack;
+            const float cDriverBob = driverHip.z - cBack;
+            if (aSeat.HasPrevBob)
+            {
+                frame.RiderBob.Add(std::abs(cRiderBob - aSeat.PrevRiderBob));
+                frame.DriverBob.Add(std::abs(cDriverBob - aSeat.PrevDriverBob));
+            }
+            aSeat.PrevRiderBob = cRiderBob;
+            aSeat.PrevDriverBob = cDriverBob;
+            aSeat.HasPrevBob = true;
+        }
+        else
+            aSeat.HasPrevBob = false;
+
     }
     else
+    {
         aSeat.HasPrevDriver = false;
+        aSeat.HasPrevBob = false;
+    }
 
     const float cSpeed = GetFloatVariable(apMount, "Speed");
     float turn = 0.f;
@@ -2416,7 +2562,7 @@ void RideService::WatchLocalSeat() noexcept
     PlayerCharacter* pPlayer = PlayerCharacter::Get();
     if (!pPlayer || pPlayer->IsDead())
     {
-        SendLeave();
+        SendLeave("player dead");
         return;
     }
 
@@ -2438,7 +2584,7 @@ void RideService::WatchLocalSeat() noexcept
     // Just boarded behind a driver who is still getting on (both pressed E together): give them time.
     const auto cGrace = cNow - m_boardedAt < kBoardingGrace ? kHorseLostGraceBoarding : kHorseLostGrace;
     if (cNow - m_horseLostSince > cGrace)
-        SendLeave();
+        SendLeave("horse not ridden by the driver");
 }
 
 bool RideService::IsRiddenByRemotePlayer(Actor* apMount) const noexcept
