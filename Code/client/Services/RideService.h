@@ -117,12 +117,15 @@ struct RideService
     // For CharacterService's playback: another player's copy driving a horse someone sits behind, here. Its horse's
     // form id: that copy is played back on the horse's timeline (both come from the same client), 0 for anyone else.
     [[nodiscard]] static uint32_t RiddenMountOf(uint32_t aRiderFormId) noexcept;
+    // After that playback: holds the rider's copy to the horse's copy (see sync mode 3).
+    static void PinRider(Actor* apRider, Actor* apMount) noexcept;
     // The player lost the race for this horse's reins (server id) and is being taken off it: the game keeps retrying
     // its mount package meanwhile, and none of those tries should ask the server for the horse again.
     [[nodiscard]] bool IsGivingUpMount(uint32_t aMountId) const noexcept { return m_lostMount.Active && m_lostMount.MountId == aMountId; }
 
-    // Diagnostics: 1 (default) the placement described above, 0 the one before it (horse root, no priority snapshots,
-    // no shared timeline); for before/after measurements. 2 adds the late placement (OnActorProcessed), off by default:
+    // Diagnostics: 3 (default) the placement described above with the driver's copy held to the horse's (PinRider), 1 the
+    // same without that, 0 the one before both (horse root, no priority snapshots, no shared timeline); for before/after
+    // measurements. 2 is 1 plus the late placement (OnActorProcessed), off by default:
     // the game runs actor updates, and our UpdateEvent, on changing worker threads, so placing a passenger from another
     // actor's update can't be shown to be race-free, and it measured no better. LogSyncSummary logs the [RideSync]
     // numbers gathered so far, per mode and gait, and starts over.

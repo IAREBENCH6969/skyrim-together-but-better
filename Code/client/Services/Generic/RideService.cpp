@@ -187,7 +187,7 @@ std::atomic<bool> s_holdPlayer{};
 std::chrono::steady_clock::time_point s_watchPlayerUntil{};
 
 // See RideService::SetSyncMode.
-std::atomic<int> s_syncMode{1};
+std::atomic<int> s_syncMode{3};
 // The thread UpdateEvent runs on: OnActorProcessed only places passengers from there.
 std::atomic<DWORD> s_mainThreadId{};
 // Horses whose passenger is placed again after the game moved them (see OnActorProcessed), and how often that happened
@@ -198,6 +198,21 @@ std::atomic<uint32_t> s_lateOffMainThread{};
 // See IsPriorityActor and RiddenMountOf.
 TiltedPhoques::Vector<uint32_t> s_priorityFormIds;
 std::unordered_map<uint32_t, uint32_t> s_riderMounts;
+// Where another player's copy sits on the horse copy they drive (horse axes, yaw from the horse's), smoothed: see PinRider.
+struct RiderPin
+{
+    NiPoint3 Local{};
+    float Yaw{};
+    bool Has{};
+};
+std::unordered_map<uint32_t, RiderPin> s_riderPins;
+// How fast the pinned seat follows the snapshots (per 60 Hz frame), and where a rider's root can be on a horse at all:
+// outside that the rider is getting on or off, and the snapshots move them as they are.
+constexpr float kPinSmoothing = 0.08f;
+constexpr float kPinReach = 60.f;
+constexpr float kPinMinUp = 90.f;
+constexpr float kPinMaxUp = 170.f;
+constexpr float kPinMaxYaw = 0.6f;
 // [RideSync] numbers gathered so far, by client role, sync mode and gait (see LogSyncSummary).
 std::map<std::string, RideSyncWindow> s_syncTotals;
 float s_frameDelta{1.f / 60.f};
@@ -697,6 +712,40 @@ uint32_t RideService::RiddenMountOf(uint32_t aRiderFormId) noexcept
     return itor != s_riderMounts.end() ? itor->second : 0;
 }
 
+void RideService::PinRider(Actor* apRider, Actor* apMount) noexcept
+{
+    if (!apRider || !apMount || s_syncMode.load(std::memory_order_relaxed) != 3)
+        return;
+    // Both were just played back on the horse's timeline: where the snapshots put the rider on the horse.
+    const float cHeading = apMount->rotation.z;
+    const NiPoint3 cLocal = ToLocal(apRider->position - apMount->position, cHeading);
+    const float cYaw = WrapAngle(apRider->rotation.z - cHeading);
+    RiderPin& pin = s_riderPins[apRider->formID];
+    if (cLocal.x * cLocal.x + cLocal.y * cLocal.y > kPinReach * kPinReach || cLocal.z < kPinMinUp || cLocal.z > kPinMaxUp ||
+        std::abs(cYaw) > kPinMaxYaw)
+    {
+        pin.Has = false;
+        return;
+    }
+    // The snapshots of horse and rider come from the same frames on their owner's client, but not every frame with the
+    // same lag: the rider's place on the horse wobbles a unit or two from snapshot to snapshot. Hold the rider to the
+    // horse copy (as the game holds a rider to their own horse) and let that place follow the snapshots slowly.
+    const float cAlpha = std::min(1.f, kPinSmoothing * s_frameDelta * 60.f);
+    if (!pin.Has)
+    {
+        pin.Local = cLocal;
+        pin.Yaw = cYaw;
+        pin.Has = true;
+    }
+    else
+    {
+        pin.Local = pin.Local + (cLocal - pin.Local) * cAlpha;
+        pin.Yaw = WrapAngle(pin.Yaw + WrapAngle(cYaw - pin.Yaw) * cAlpha);
+    }
+    apRider->ForcePosition(apMount->position + ToWorld(pin.Local, cHeading));
+    apRider->SetRotation(apRider->rotation.x, apRider->rotation.y, WrapAngle(cHeading + pin.Yaw));
+}
+
 void RideService::OnActorProcessed(Actor* apActor) noexcept
 {
     if (!apActor || apActor->formID == 0 || s_syncMode.load(std::memory_order_relaxed) == 0)
@@ -1021,6 +1070,7 @@ void RideService::OnDisconnected(const DisconnectedEvent&) noexcept
     s_mountingUntil.clear();
     s_priorityFormIds.clear();
     s_riderMounts.clear();
+    s_riderPins.clear();
     for (auto& mount : s_lateMounts)
         mount = 0;
     m_leaveSent = false;

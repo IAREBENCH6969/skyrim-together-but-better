@@ -2016,6 +2016,7 @@ void CharacterService::RunRemoteUpdates() noexcept
         {
             const double cMountTick = pMountInterpolation->Clock.GetRenderTick();
             InterpolationSystem::Update(pRider, riderInterpolation, cNow, &cMountTick);
+            RideService::PinRider(pRider, Cast<Actor>(TESForm::GetById(mountFormId)));
         }
         else
             InterpolationSystem::Update(pRider, riderInterpolation, cNow);
