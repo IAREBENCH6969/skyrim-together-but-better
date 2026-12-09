@@ -4,7 +4,7 @@ An unofficial add-on for [Skyrim Together Reborn](https://github.com/tiltedphoqu
 with extra co-op features. All credit for Skyrim Together goes to the Tilted Phoques team; this repository only adds
 the changes below on top of their `dev` branch, under the same GPL-3.0 license.
 
-**Latest: [v1.4.2](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.4.2-addon)**, a small add-on that
+**Latest: [v1.4.3](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.4.3-addon)**, a small add-on that
 installs beside the official Skyrim Together Reborn files and replaces none of them.
 
 ## Features
@@ -19,8 +19,10 @@ installs beside the official Skyrim Together Reborn files and replaces none of t
 - **Group fast travel** *(v1.3)*: when a party member fast travels from the map, the rest of the party is asked
   "*Name* fast traveled to *place*. Join them?" Answer with **Join** / **Decline** in the F2 overlay, or press **Y** / **N**
   in game. Joining takes you to their side. It's refused in combat or on a horse, and the offer lapses after a minute.
-- **Ride a horse together** *(v1.2)*: one player rides and steers, a second player presses **E** next to that horse to
-  climb on behind them, and **E** again to get off. Every player sees both riders on the horse.
+- **Ride a horse together** *(v1.2, smoother in v1.4.3)*: one player rides and steers, a second player presses **E**
+  next to that horse to climb on behind them, and **E** again to get off. Every player sees both riders on the horse.
+  If both press **E** on a free horse at the same moment, the first one the server hears drives and the other sits
+  behind.
 - **Share vampirism and lycanthropy** *(v1.1)*: in the F2 player list, ask a vampire, Vampire Lord or werewolf player for
   their bite or blood. They must accept, and both of you see the game's own paired animations (Serana's bite, Harkon's
   bite in Lord form, the Companions' blood ritual).
@@ -50,7 +52,7 @@ players can't join add-on servers.
 
 ## Download and install
 
-Download `SkyrimTogetherButBetter-v1.4.2-addon.zip` from the
+Download `SkyrimTogetherButBetter-v1.4.3-addon.zip` from the
 [Releases](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases) page. Full steps for Mod Organizer 2,
 Vortex and manual installs are in the README inside the zip. In short:
 
@@ -65,6 +67,14 @@ Vortex and manual installs are in the README inside the zip. In short:
 
 ## Changelog
 
+- **v1.4.3** (add-on): smoother horse sharing.
+  - When both players get on the same free horse at the same moment, the server decides: the first one it hears
+    drives, and the other is seated behind them on every player's screen. Before, both could end up driving.
+  - On the passenger's screen, the driver now stays steady in the saddle: about half the wobble at a gallop.
+  - The passenger's riding animation follows the horse: walking, galloping and stopping start in the same frame as
+    the horse's. Before, a gallop could start or stop up to 4 seconds late, and on their own screen the passenger
+    sometimes sat in a still pose that didn't move with the horse at all.
+  - The server only accepts the exact same build, so every player and the host need v1.4.3.
 - **v1.4.2** (add-on): nothing is copied any more. Installed as its own Mod Organizer 2 mod, v1.4.1 copied the
   browser files (`libcef.dll` and friends) from Skyrim Together Reborn into its own folder on the first start; v1.4.2
   uses them where they are, and still needs Skyrim Together Reborn installed (it says so if it isn't). No gameplay
