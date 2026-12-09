@@ -1065,6 +1065,10 @@ void CharacterService::OnMountEvent(const MountEvent& acEvent) const noexcept
     else
         return;
 
+    // The server gave this horse's reins to someone else and we're getting off it: don't ask again.
+    if (m_world.GetRideService().IsGivingUpMount(mountServerId))
+        return;
+
     MountRequest request{};
     request.RiderId = pRiderLocalComponent->Id;
     request.RiderOwnershipEpoch = pRiderLocalComponent->OwnershipEpoch;
@@ -1894,11 +1898,15 @@ void CharacterService::RunLocalUpdates() const noexcept
     static uint32_t snapshotCount = 0;
 
     const auto now = std::chrono::steady_clock::now();
-    if (now - lastSnapshotTimePoint < cDelayBetweenSnapshots)
+    // A horse someone sits behind its rider on, and that rider, go out every frame: the passenger's copy elsewhere sits
+    // on the horse's copy, see RideService::IsPriorityActor
+    const bool cIsDue = now - lastSnapshotTimePoint >= cDelayBetweenSnapshots;
+    if (!cIsDue && !RideService::HasPriorityActors())
         return;
 
-    lastSnapshotTimePoint = now;
-    const bool cIsFullSnapshot = ++snapshotCount % cLowPrioritySnapshotDivider == 0;
+    if (cIsDue)
+        lastSnapshotTimePoint = now;
+    const bool cIsFullSnapshot = cIsDue && ++snapshotCount % cLowPrioritySnapshotDivider == 0;
 
     RequestActionEvents actionsMessage;
 
@@ -1916,6 +1924,9 @@ void CharacterService::RunLocalUpdates() const noexcept
 
         auto* pActor = Cast<Actor>(TESForm::GetById(formIdComponent.Id));
         if (!pActor)
+            continue;
+
+        if (!cIsDue && !RideService::IsPriorityActor(pActor->formID))
             continue;
 
         // Remote clients play actions on the same timeline as movement, by the time playback reaches an action it waits
@@ -1951,6 +1962,10 @@ void CharacterService::RunRemoteUpdates() noexcept
     // Interpolation has to keep running even if the actor is not in view, otherwise we will never know if we need to spawn it
     auto interpolatedEntities = m_world.view<RemoteComponent, InterpolationComponent>();
 
+    // A player riding a horse someone sits behind is played back on the horse's timeline, after it: both come from the
+    // same client, so they stay together on the horse, see RideService::RiddenMountOf
+    Vector<std::pair<Actor*, uint32_t>> riders;
+
     for (auto entity : interpolatedEntities)
     {
         auto* pFormIdComponent = m_world.try_get<FormIdComponent>(entity);
@@ -1968,7 +1983,42 @@ void CharacterService::RunRemoteUpdates() noexcept
         if (pActor && (PairedAnimation::IsPlaying(pActor->formID) || RideService::IsSeated(pActor->formID) || RideService::IsMounting(pActor->formID)))
             continue;
 
+        if (pActor)
+        {
+            if (const uint32_t cMountFormId = RideService::RiddenMountOf(pActor->formID))
+            {
+                riders.push_back({pActor, cMountFormId});
+                continue;
+            }
+        }
+
         InterpolationSystem::Update(pActor, interpolationComponent, cNow);
+    }
+
+    for (const auto& [pRider, mountFormId] : riders)
+    {
+        const InterpolationComponent* pMountInterpolation = nullptr;
+        entt::entity riderEntity = entt::null;
+        for (auto entity : interpolatedEntities)
+        {
+            const auto* pFormIdComponent = m_world.try_get<FormIdComponent>(entity);
+            if (!pFormIdComponent)
+                continue;
+            if (pFormIdComponent->Id == mountFormId)
+                pMountInterpolation = &interpolatedEntities.get<InterpolationComponent>(entity);
+            else if (pFormIdComponent->Id == pRider->formID)
+                riderEntity = entity;
+        }
+        if (riderEntity == entt::null)
+            continue;
+        auto& riderInterpolation = interpolatedEntities.get<InterpolationComponent>(riderEntity);
+        if (pMountInterpolation && pMountInterpolation->Clock.IsRunning())
+        {
+            const double cMountTick = pMountInterpolation->Clock.GetRenderTick();
+            InterpolationSystem::Update(pRider, riderInterpolation, cNow, &cMountTick);
+        }
+        else
+            InterpolationSystem::Update(pRider, riderInterpolation, cNow);
     }
 
     auto animatedView = m_world.view<RemoteComponent, RemoteAnimationComponent, InterpolationComponent, FormIdComponent>();

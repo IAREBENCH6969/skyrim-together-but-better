@@ -22,7 +22,7 @@ constexpr double cPositionCorrectionTime = 50.0;
 constexpr size_t cMaxTimePoints = 64;
 } // namespace
 
-void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterpolationComponent, const double aNow) noexcept
+void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterpolationComponent, const double aNow, const double* acpRenderTick) noexcept
 {
     auto& clock = aInterpolationComponent.Clock;
     const double cDeltaTime = clock.Advance(aNow);
@@ -32,7 +32,8 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
     if (movements.size() < 2)
         return;
 
-    const double cRenderTick = clock.GetRenderTick();
+    // Another actor's timeline when given (one sent by the same client, e.g. the horse a player rides)
+    const double cRenderTick = acpRenderTick ? *acpRenderTick : clock.GetRenderTick();
 
     while (movements.size() > 2)
     {

@@ -7,8 +7,43 @@ struct TransportService;
 struct UpdateEvent;
 struct DisconnectedEvent;
 struct NotifyRide;
+struct MountEvent;
 struct Actor;
 struct TESObjectREFR;
+struct TESBoundObject;
+struct NiAVObject;
+
+// [RideSync] numbers: a per-frame value's mean and max.
+struct RideSyncStat
+{
+    double Sum{};
+    double Max{};
+    uint32_t Count{};
+
+    void Add(double aValue) noexcept
+    {
+        Sum += aValue;
+        Max = std::max(Max, aValue);
+        ++Count;
+    }
+    [[nodiscard]] double Mean() const noexcept { return Count ? Sum / Count : 0.0; }
+};
+
+// How well a passenger copy rides with its horse, over some frames (see RideService::MeasureSync). Distances in game
+// units, angles in degrees.
+struct RideSyncWindow
+{
+    RideSyncStat Error;        // passenger as drawn vs where they were meant to sit on the horse as drawn
+    RideSyncStat Jitter;       // how much that error changed from one frame to the next
+    RideSyncStat Yaw;          // passenger's facing vs the horse's (as drawn), minus the one meant
+    RideSyncStat DriverJitter; // the driver as drawn on the horse: how much that moved from one frame to the next
+    RideSyncStat PairJitter;   // the passenger as drawn from the driver: how much that moved from one frame to the next
+    RideSyncStat Speed;        // the horse's
+    RideSyncStat Turn;         // the horse's, degrees per second
+    uint32_t LatePlaced{};     // frames placed again after the horse moved (see OnActorProcessed)
+
+    void Merge(const RideSyncWindow& acOther) noexcept;
+};
 
 /**
  * @brief Two players on one horse: the player who got on first steers it, a second player sits behind them.
@@ -24,6 +59,19 @@ struct TESObjectREFR;
  * copies of the driver and the horse.)
  * The ride also ends when the driver gets off, the horse dies or unloads, or either player leaves.
  *
+ * Who drives is the server's call (see RideTypes.h): before the local player gets on a horse nobody rides, the client
+ * asks the server for its reins and holds the activation until the answer. Granted, the activation goes on as usual;
+ * lost (another player asked first, e.g. both pressed E at the same moment), the player gets on behind that player
+ * instead. If the game put the player on the horse some other way and the server says another player has its reins,
+ * the player is taken off again and put on behind them.
+ *
+ * Every frame each client places its copy of the passenger relative to its copy of the horse, as the horse will be
+ * drawn this frame: on the horse's back (following the bone under the seat, so the passenger bobs with the gait and
+ * tilts with the horse's back on slopes), turned with the horse. Where the game moves the horse after our update (the
+ * driver's client), the passenger is placed again right after the horse moved (see OnActorProcessed). The driver's
+ * client sends the horse and the driver every frame while someone sits behind, and other clients play the driver back
+ * on the horse's timeline, so that both stay together.
+ *
  * It also keeps other players' horse copies animated: see AnimateRemoteMounts.
  */
 struct RideService
@@ -34,8 +82,9 @@ struct RideService
     TP_NOCOPYMOVE(RideService);
 
     // From the activation hook: the local player activated apTarget. Returns true when the ride takes the
-    // activation (the game shouldn't handle it): boarding a horse another player rides, or anything while seated.
-    bool HandleActivate(TESObjectREFR* apTarget) noexcept;
+    // activation (the game shouldn't handle it): boarding a horse another player rides, anything while seated, or
+    // getting on a horse nobody rides before the server said we may drive it (the activation is replayed then).
+    bool HandleActivate(TESObjectREFR* apTarget, uint8_t aUnk1, TESBoundObject* apObjectToGet, int32_t aCount, char aDefaultProcessing) noexcept;
 
     [[nodiscard]] bool IsLocalPassenger() const noexcept;
 
@@ -55,6 +104,31 @@ struct RideService
     // and their own movement variables would pull them off the seat and stop their riding animation); the ride places
     // them.
     [[nodiscard]] static bool HoldsInPlace(const Actor* apActor) noexcept;
+
+    // From the actor movement update (Actor.cpp, HookActorProcess), after the game moved that actor: a horse that carries
+    // a passenger on this client gets its passenger placed again, now that the horse is where it will be drawn.
+    static void OnActorProcessed(Actor* apActor) noexcept;
+
+    // For CharacterService's movement snapshots: our horse while someone sits behind its rider, and its rider, are sent
+    // every frame rather than every 30 ms (the passenger's copy elsewhere is placed on the horse's copy, so the less the
+    // copy lags and the smoother it moves, the better they ride together).
+    [[nodiscard]] static bool HasPriorityActors() noexcept;
+    [[nodiscard]] static bool IsPriorityActor(uint32_t aFormId) noexcept;
+    // For CharacterService's playback: another player's copy driving a horse someone sits behind, here. Its horse's
+    // form id: that copy is played back on the horse's timeline (both come from the same client), 0 for anyone else.
+    [[nodiscard]] static uint32_t RiddenMountOf(uint32_t aRiderFormId) noexcept;
+    // The player lost the race for this horse's reins (server id) and is being taken off it: the game keeps retrying
+    // its mount package meanwhile, and none of those tries should ask the server for the horse again.
+    [[nodiscard]] bool IsGivingUpMount(uint32_t aMountId) const noexcept { return m_lostMount.Active && m_lostMount.MountId == aMountId; }
+
+    // Diagnostics: 1 (default) the placement described above, 0 the one before it (horse root, no priority snapshots,
+    // no shared timeline); for before/after measurements. 2 adds the late placement (OnActorProcessed), off by default:
+    // the game runs actor updates, and our UpdateEvent, on changing worker threads, so placing a passenger from another
+    // actor's update can't be shown to be race-free, and it measured no better. LogSyncSummary logs the [RideSync]
+    // numbers gathered so far, per mode and gait, and starts over.
+    static void SetSyncMode(int aMode) noexcept;
+    [[nodiscard]] static int GetSyncMode() noexcept;
+    static void LogSyncSummary() noexcept;
 
 private:
     // A flag that only changes once the new value held for a moment (a synced variable flickers for a frame now and then).
@@ -181,6 +255,76 @@ private:
         float TraceHeading{};
         bool HasTrace{};
         bool TraceMoving{};
+        // The seat on the horse's back (see SeatBob): the horse's bone under it, from the horse's 3D SeatBoneRoot (looked
+        // for again when that changes), and how far the bone moved from its place when the seat was taken
+        // (SeatBoneBase, horse's axes): the gait's bob and the back's tilt on a slope.
+        NiAVObject* SeatBone{};
+        const void* SeatBoneRoot{};
+        NiPoint3 SeatBoneBase{};
+        bool HasSeatBoneBase{};
+        std::chrono::steady_clock::time_point SeatBoneSince{};
+        // A jump in where the seat is (the bob starting or stopping) is taken out over a moment instead of snapping.
+        NiPoint3 Correction{};
+        NiPoint3 LastSeatLocal{};
+        bool HasLastSeatLocal{};
+        // How far the horse still turns after we placed the passenger in a frame (radians, smoothed), like LateMove.
+        float LateYaw{};
+        // This frame's seat in the horse's axes from its root, and the passenger's facing from the horse's: for the late
+        // placement (OnActorProcessed), and what MeasureSync compares the next frame with (Intended..., as last placed).
+        NiPoint3 SeatLocal{};
+        float SeatYaw{};
+        bool HasSeatLocal{};
+        NiPoint3 IntendedLocal{};
+        float IntendedYaw{};
+        bool HasIntended{};
+        bool LatePlaced{};
+        // MeasureSync's previous frame.
+        NiPoint3 PrevError{};
+        NiPoint3 PrevDriverLocal{};
+        NiPoint3 PrevPair{};
+        float PrevHorseYaw{};
+        bool HasPrevError{};
+        bool HasPrevDriver{};
+        bool HasPrevHorseYaw{};
+        std::chrono::steady_clock::time_point PrevMeasure{};
+        RideSyncWindow Sync{};
+        std::chrono::steady_clock::time_point SyncSince{};
+    };
+
+    // The reins of the horse the local player gets on (see RideTypes.h).
+    struct DriverClaim
+    {
+        enum class Status : uint8_t
+        {
+            None,
+            Pending, // asked, activation held until the answer
+            Granted, // ours (or taken for granted: the game put us on the horse)
+        };
+        Status State{};
+        uint32_t MountId{};     // server id
+        uint32_t MountFormId{};
+        // The held activation, replayed once granted.
+        bool Replay{};
+        uint8_t Unk1{};
+        TESBoundObject* pObjectToGet{};
+        int32_t Count{};
+        char DefaultProcessing{};
+        bool WasOnMount{};
+        bool Off{};
+        std::chrono::steady_clock::time_point Since{};
+        std::chrono::steady_clock::time_point OffSince{};
+    };
+
+    // The game put the local player on a horse another player has the reins of: off again, then on behind them.
+    struct LostMount
+    {
+        bool Active{};
+        uint32_t MountId{};
+        uint32_t DriverId{};
+        bool Off{};
+        std::chrono::steady_clock::time_point Since{};
+        std::chrono::steady_clock::time_point NextDismount{};
+        std::chrono::steady_clock::time_point OffSince{};
     };
 
     // A horse copy another player rides on this client: the locomotion events sent to its behavior graph.
@@ -199,6 +343,15 @@ private:
     void OnUpdate(const UpdateEvent&) noexcept;
     void OnDisconnected(const DisconnectedEvent&) noexcept;
     void OnNotifyRide(const NotifyRide& acMessage) noexcept;
+    void OnMountEvent(const MountEvent& acEvent) noexcept;
+
+    // The reins: asking, the answers, getting off.
+    void SendRideRequest(RideAction aAction, uint32_t aMountId) noexcept;
+    void UpdateClaim() noexcept;
+    void ReplayActivation() noexcept;
+    void OnClaimLost(uint32_t aMountId, uint32_t aDriverId) noexcept;
+    void UpdateLostMount() noexcept;
+    void BoardBehind(uint32_t aMountId) noexcept;
 
     void TryBoard(Actor* apMount) noexcept;
     void TryBoardNearby() noexcept;
@@ -212,6 +365,13 @@ private:
     void KeepPose(Actor* apPassenger, Actor* apMount, uint32_t aDriverId, Seat& aSeat) noexcept;
     void LogSeatStats(Actor* apPassenger, Actor* apMount, uint32_t aDriverId, Seat& aSeat) noexcept;
     void TraceSeat(Actor* apPassenger, Actor* apMount, Seat& aSeat) noexcept;
+    // [RideSync]: how the passenger was drawn on the horse last frame against where we meant them to be.
+    void MeasureSync(Actor* apPassenger, Actor* apMount, Seat& aSeat) noexcept;
+    // Placement after the horse moved (see OnActorProcessed).
+    void LatePlace(Actor* apMount) noexcept;
+    // How far the horse's back under the seat moved from where it was when the seat was taken (horse's axes).
+    NiPoint3 SeatBob(Actor* apMount, const NiPoint3& acDrawnHorse, float aDrawnHeading, const NiPoint3& acSeatLocal, Seat& aSeat) noexcept;
+    void UpdateSyncLinks() noexcept;
     void AnimateRemoteMounts() noexcept;
     void HoldCollisions(Actor* apPassenger, Actor* apMount, Seat& aSeat) noexcept;
     // Puts the passenger's actor there (far above for one frame after their body left collisions, see HoldCollisions).
@@ -254,8 +414,13 @@ private:
     std::chrono::steady_clock::time_point m_nextBoardAllowed{};
     std::chrono::steady_clock::time_point m_horseLostSince{};
     bool m_horseLost{};
+    std::chrono::steady_clock::time_point m_boardedAt{};
+    DriverClaim m_claim{};
+    LostMount m_lostMount{};
+    bool m_replayingActivation{};
 
     entt::scoped_connection m_updateConnection;
     entt::scoped_connection m_disconnectedConnection;
     entt::scoped_connection m_notifyConnection;
+    entt::scoped_connection m_mountConnection;
 };

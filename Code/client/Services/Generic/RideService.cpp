@@ -10,6 +10,7 @@
 
 #include <Components.h>
 #include <Events/DisconnectedEvent.h>
+#include <Events/MountEvent.h>
 #include <Events/UpdateEvent.h>
 #include <Messages/NotifyRide.h>
 #include <Messages/RideRequest.h>
@@ -25,6 +26,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -144,6 +146,38 @@ constexpr float kRiderMinHeight = 60.f;
 constexpr auto kHorseLostGrace = 2s;
 constexpr auto kBoardCooldown = 1s;
 
+// The reins (see RideTypes.h). No answer to a claim in kClaimTimeout: given up. Granted but the player never got on the
+// horse in kClaimUnused, or got off it kDriverOffRelease ago: let go.
+constexpr auto kClaimTimeout = 2s;
+constexpr auto kClaimUnused = 6s;
+constexpr auto kDriverOffRelease = 600ms;
+// Getting off a horse another player has the reins of: the game's dismount, asked again every kDismountRetry (it's
+// refused while the mount animation plays); once off for kLostMountStand (or, never seen on it, kLostMountNeverOn
+// after the mount started), on behind the driver. Given up after kLostMountTimeout.
+constexpr auto kDismountRetry = 400ms;
+constexpr auto kLostMountStand = 500ms;
+constexpr auto kLostMountNeverOn = 2500ms;
+constexpr auto kLostMountTimeout = 10s;
+// Just boarded: the driver may still be getting on (both pressed E together), so the horse isn't "ridden" for a moment.
+constexpr auto kBoardingGrace = 8s;
+constexpr auto kHorseLostGraceBoarding = 6s;
+// Where a rider's root sits above the horse's (measured), until the driver's copy sits on it.
+constexpr float kDefaultDriverUp = 127.f;
+
+// The placement (sync mode 1): the horse bone nearest the seat (at most kSeatBoneReach away), how far it may move from
+// its place (kMaxBob, a bad bone otherwise). A seat moving more than kSeatJump in one frame jumped (another bone, the
+// late move starting): that jump fades over kCorrectionTime instead. kLateYawSmoothing: like kLateMoveSmoothing, for
+// how far the horse turns after our update; more than kMaxLateYaw is a correction, not a turn.
+constexpr float kSeatBoneReach = 40.f;
+constexpr float kMaxBob = 30.f;
+constexpr float kSeatJump = 8.f;
+constexpr float kCorrectionTime = 0.12f;
+constexpr float kLateYawSmoothing = 0.3f;
+constexpr float kMaxLateYaw = 0.3f;
+// [RideSync] lines every kSyncInterval; the horse turns when its heading changes faster than kTurningRate (deg/s).
+constexpr auto kSyncInterval = 3s;
+constexpr float kTurningRate = 25.f;
+
 constexpr int kActivateKey = 'E';
 constexpr int32_t kSeatedControls = BSInputEnableManager::kMovement | BSInputEnableManager::kFighting | BSInputEnableManager::kSneaking;
 
@@ -151,6 +185,22 @@ std::unordered_set<uint32_t> s_seatedFormIds;
 // Read from the actor movement update (HoldsInPlace, OnActorMoved), which may run off the main thread: atomics.
 std::atomic<bool> s_holdPlayer{};
 std::chrono::steady_clock::time_point s_watchPlayerUntil{};
+
+// See RideService::SetSyncMode.
+std::atomic<int> s_syncMode{1};
+// The thread UpdateEvent runs on: OnActorProcessed only places passengers from there.
+std::atomic<DWORD> s_mainThreadId{};
+// Horses whose passenger is placed again after the game moved them (see OnActorProcessed), and how often that happened
+// on the main thread and elsewhere (where it's skipped).
+std::atomic<uint32_t> s_lateMounts[4]{};
+std::atomic<uint32_t> s_lateOnMainThread{};
+std::atomic<uint32_t> s_lateOffMainThread{};
+// See IsPriorityActor and RiddenMountOf.
+TiltedPhoques::Vector<uint32_t> s_priorityFormIds;
+std::unordered_map<uint32_t, uint32_t> s_riderMounts;
+// [RideSync] numbers gathered so far, by client role, sync mode and gait (see LogSyncSummary).
+std::map<std::string, RideSyncWindow> s_syncTotals;
+float s_frameDelta{1.f / 60.f};
 
 // Remote copies getting on or off a horse, until when (see IsMounting).
 std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> s_mountingUntil;
@@ -530,6 +580,45 @@ void CopyRiderVariables(Actor* apDriver, Actor* apPassenger) noexcept
     }
 }
 
+float Length(const NiPoint3& acValue) noexcept
+{
+    return std::sqrt(acValue.x * acValue.x + acValue.y * acValue.y + acValue.z * acValue.z);
+}
+
+const char* GaitOf(float aSpeed, float aTurnRate) noexcept
+{
+    const bool cTurning = aTurnRate > kTurningRate;
+    if (aSpeed < kMoveStartSpeed)
+        return cTurning ? "still+turn" : "still";
+    if (aSpeed < 250.f)
+        return cTurning ? "walk+turn" : "walk";
+    if (aSpeed < 600.f)
+        return cTurning ? "run+turn" : "run";
+    return cTurning ? "gallop+turn" : "gallop";
+}
+
+void LogSyncWindow(const char* acpWhat, const RideSyncWindow& acWindow) noexcept
+{
+    constexpr float cRad = 57.2958f;
+    (void)cRad;
+    spdlog::info("[RideSync] {} frames {} speed {:.0f} turn {:.0f} deg/s | seat error mean {:.2f} max {:.2f} | jitter mean {:.2f} max {:.2f} | "
+                 "heading error mean {:.2f} max {:.2f} deg | driver-on-horse jitter mean {:.2f} max {:.2f} | passenger-vs-driver jitter mean {:.2f} "
+                 "max {:.2f} | late placed {}",
+                 acpWhat, acWindow.Error.Count, acWindow.Speed.Mean(), acWindow.Turn.Mean(), acWindow.Error.Mean(), acWindow.Error.Max, acWindow.Jitter.Mean(),
+                 acWindow.Jitter.Max, acWindow.Yaw.Mean(), acWindow.Yaw.Max, acWindow.DriverJitter.Mean(), acWindow.DriverJitter.Max, acWindow.PairJitter.Mean(),
+                 acWindow.PairJitter.Max, acWindow.LatePlaced);
+}
+
+// The game's Actor.Dismount (refused while a mount animation plays).
+bool Dismount(Actor* apActor) noexcept
+{
+    const void* cpFunction = apActor ? World::Get().ctx().at<PapyrusService>().Get("Actor", "Dismount") : nullptr;
+    if (!cpFunction)
+        return false;
+    PapyrusFunction<bool, Actor> dismount(cpFunction);
+    return dismount(apActor);
+}
+
 const char* RefusalText(RideReason aReason) noexcept
 {
     switch (aReason)
@@ -539,10 +628,29 @@ const char* RefusalText(RideReason aReason) noexcept
     case RideReason::SeatTaken: return "Someone already sits behind the rider";
     case RideReason::TooFar: return "That horse is too far away";
     case RideReason::AlreadyRiding: return "You're already riding";
+    case RideReason::MountDied: return "That horse is dead";
     default: return "You can't get on that horse";
     }
 }
 } // namespace
+
+void RideSyncWindow::Merge(const RideSyncWindow& acOther) noexcept
+{
+    const auto merge = [](RideSyncStat& aTo, const RideSyncStat& acFrom)
+    {
+        aTo.Sum += acFrom.Sum;
+        aTo.Max = std::max(aTo.Max, acFrom.Max);
+        aTo.Count += acFrom.Count;
+    };
+    merge(Error, acOther.Error);
+    merge(Jitter, acOther.Jitter);
+    merge(Yaw, acOther.Yaw);
+    merge(DriverJitter, acOther.DriverJitter);
+    merge(PairJitter, acOther.PairJitter);
+    merge(Speed, acOther.Speed);
+    merge(Turn, acOther.Turn);
+    LatePlaced += acOther.LatePlaced;
+}
 
 RideService::RideService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport) noexcept
     : m_world(aWorld)
@@ -551,6 +659,60 @@ RideService::RideService(World& aWorld, entt::dispatcher& aDispatcher, Transport
     m_updateConnection = aDispatcher.sink<UpdateEvent>().connect<&RideService::OnUpdate>(this);
     m_disconnectedConnection = aDispatcher.sink<DisconnectedEvent>().connect<&RideService::OnDisconnected>(this);
     m_notifyConnection = aDispatcher.sink<NotifyRide>().connect<&RideService::OnNotifyRide>(this);
+    m_mountConnection = aDispatcher.sink<MountEvent>().connect<&RideService::OnMountEvent>(this);
+}
+
+void RideService::SetSyncMode(int aMode) noexcept
+{
+    s_syncMode = aMode;
+    spdlog::info("[RideSync] sync mode {}", aMode);
+}
+
+int RideService::GetSyncMode() noexcept
+{
+    return s_syncMode.load();
+}
+
+void RideService::LogSyncSummary() noexcept
+{
+    spdlog::info("[RideSync] summary: late placements on the main thread {}, elsewhere (skipped) {}", s_lateOnMainThread.load(), s_lateOffMainThread.load());
+    for (const auto& [key, window] : s_syncTotals)
+        LogSyncWindow(("total " + key).c_str(), window);
+    s_syncTotals.clear();
+}
+
+bool RideService::HasPriorityActors() noexcept
+{
+    return !s_priorityFormIds.empty();
+}
+
+bool RideService::IsPriorityActor(uint32_t aFormId) noexcept
+{
+    return std::find(s_priorityFormIds.begin(), s_priorityFormIds.end(), aFormId) != s_priorityFormIds.end();
+}
+
+uint32_t RideService::RiddenMountOf(uint32_t aRiderFormId) noexcept
+{
+    auto itor = s_riderMounts.find(aRiderFormId);
+    return itor != s_riderMounts.end() ? itor->second : 0;
+}
+
+void RideService::OnActorProcessed(Actor* apActor) noexcept
+{
+    if (!apActor || apActor->formID == 0 || s_syncMode.load(std::memory_order_relaxed) == 0)
+        return;
+    bool carries = false;
+    for (const auto& cMount : s_lateMounts)
+        carries = carries || cMount.load(std::memory_order_relaxed) == apActor->formID;
+    if (!carries)
+        return;
+    if (GetCurrentThreadId() != s_mainThreadId.load(std::memory_order_relaxed))
+    {
+        ++s_lateOffMainThread;
+        return;
+    }
+    ++s_lateOnMainThread;
+    World::Get().GetRideService().LatePlace(apActor);
 }
 
 bool RideService::IsSeated(uint32_t aFormId) noexcept
@@ -596,32 +758,235 @@ const RideService::Seat* RideService::LocalSeat() const noexcept
     return itor != m_seats.end() ? &itor->second : nullptr;
 }
 
-bool RideService::HandleActivate(TESObjectREFR* apTarget) noexcept
+bool RideService::HandleActivate(TESObjectREFR* apTarget, uint8_t aUnk1, TESBoundObject* apObjectToGet, int32_t aCount, char aDefaultProcessing) noexcept
 {
     if (!m_transport.IsOnline())
         return false;
 
-    // Seated (or getting on/off), E only gets the passenger off (see OnUpdate); nothing else gets activated.
-    if (LocalSeat())
+    // Seated (or getting on/off), E only gets the passenger off (see OnUpdate); nothing else gets activated. Nor while
+    // we take the player off a horse someone else has the reins of.
+    if (LocalSeat() || m_lostMount.Active)
         return true;
 
     Actor* pMount = Cast<Actor>(apTarget);
     if (!pMount || !pMount->IsMount())
         return false;
-    if (!IsRiddenByRemotePlayer(pMount))
+    if (IsRiddenByRemotePlayer(pMount))
     {
-        spdlog::debug("[RideService]: horse {:X} isn't ridden by another player here", pMount->formID);
-        return false;
+        TryBoard(pMount);
+        return true;
     }
 
-    TryBoard(pMount);
+    // A horse nobody rides: we may get on only once the server says we drive it (someone else may be getting on right
+    // now). Our own replay of the activation, once granted, goes through.
+    if (m_replayingActivation)
+        return false;
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    if (!pPlayer || pPlayer->IsDead() || IsOnMount(pPlayer))
+        return false;
+    const uint32_t cMountId = ServerIdOf(pMount);
+    if (cMountId == 0)
+        return false; // not shared with the other players: nothing to arbitrate
+    if (m_claim.MountId == cMountId && m_claim.State == DriverClaim::Status::Granted)
+        return false;
+    if (m_claim.MountId == cMountId && m_claim.State == DriverClaim::Status::Pending)
+        return true;
+
+    m_claim = DriverClaim{};
+    m_claim.State = DriverClaim::Status::Pending;
+    m_claim.MountId = cMountId;
+    m_claim.MountFormId = pMount->formID;
+    m_claim.Replay = true;
+    m_claim.Unk1 = aUnk1;
+    m_claim.pObjectToGet = apObjectToGet;
+    m_claim.Count = aCount;
+    m_claim.DefaultProcessing = aDefaultProcessing;
+    m_claim.Since = std::chrono::steady_clock::now();
+    SendRideRequest(RideAction::Claim, cMountId);
+    spdlog::info("[RideService]: asking for the reins of horse {:X} ({:X}) before getting on", cMountId, pMount->formID);
     return true;
 }
 
-void RideService::OnUpdate(const UpdateEvent&) noexcept
+void RideService::SendRideRequest(RideAction aAction, uint32_t aMountId) noexcept
 {
+    RideRequest request;
+    request.Action = aAction;
+    request.MountId = aMountId;
+    m_transport.Send(request);
+}
+
+void RideService::ReplayActivation() noexcept
+{
+    Actor* pMount = Cast<Actor>(TESForm::GetById(m_claim.MountFormId));
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    if (!pMount || !pPlayer || pMount->IsDead())
+    {
+        spdlog::warn("[RideService]: horse {:X} is gone: not getting on", m_claim.MountFormId);
+        return;
+    }
+    // Through the hooked game function, so that the activation is handled (and shared) as any other.
+    TP_THIS_FUNCTION(TActivateReplay, bool, TESObjectREFR, TESObjectREFR*, uint8_t, TESBoundObject*, int32_t, char);
+    POINTER_SKYRIMSE(TActivateReplay, s_activate, 19796);
+    m_replayingActivation = true;
+    const bool cResult = TiltedPhoques::ThisCall(s_activate.Get(), static_cast<TESObjectREFR*>(pMount), static_cast<TESObjectREFR*>(pPlayer), m_claim.Unk1,
+                                                 m_claim.pObjectToGet, m_claim.Count, m_claim.DefaultProcessing);
+    m_replayingActivation = false;
+    spdlog::info("[RideService]: getting on horse {:X}: activation {}", pMount->formID, cResult);
+}
+
+void RideService::OnMountEvent(const MountEvent& acEvent) noexcept
+{
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    if (!m_transport.IsOnline() || !pPlayer || acEvent.RiderID != pPlayer->formID)
+        return;
+    Actor* pMount = Cast<Actor>(TESForm::GetById(acEvent.MountID));
+    const uint32_t cMountId = pMount ? ServerIdOf(pMount) : 0;
+    if (cMountId == 0)
+        return;
+
+    // Lost this horse already and getting off it: the game retrying its mount package changes nothing.
+    if (IsGivingUpMount(cMountId))
+        return;
+    // The game put the player on that horse (our granted activation, or a script, a console command): theirs until the
+    // server says otherwise (CharacterService's MountRequest goes through the same check, see the server's MayMount).
+    if (m_claim.MountId != cMountId || m_claim.State == DriverClaim::Status::None)
+    {
+        m_claim = DriverClaim{};
+        m_claim.MountId = cMountId;
+        m_claim.MountFormId = pMount->formID;
+    }
+    m_claim.State = DriverClaim::Status::Granted;
+    m_claim.Replay = false;
+    m_claim.Since = std::chrono::steady_clock::now();
+    spdlog::info("[RideService]: the player gets on horse {:X} ({:X})", cMountId, pMount->formID);
+}
+
+void RideService::UpdateClaim() noexcept
+{
+    const auto cNow = std::chrono::steady_clock::now();
+    if (m_claim.State == DriverClaim::Status::Pending)
+    {
+        if (cNow - m_claim.Since > kClaimTimeout)
+        {
+            spdlog::warn("[RideService]: no answer about the reins of horse {:X}; not getting on", m_claim.MountId);
+            m_claim = DriverClaim{};
+        }
+        return;
+    }
+    if (m_claim.State != DriverClaim::Status::Granted)
+        return;
+
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    const bool cOn = pPlayer && !pPlayer->IsDead() && IsOnMount(pPlayer);
+    bool release = false;
+    if (cOn)
+    {
+        m_claim.WasOnMount = true;
+        m_claim.Off = false;
+    }
+    else if (m_claim.WasOnMount)
+    {
+        if (!m_claim.Off)
+        {
+            m_claim.Off = true;
+            m_claim.OffSince = cNow;
+        }
+        release = cNow - m_claim.OffSince > kDriverOffRelease;
+    }
+    else
+        release = cNow - m_claim.Since > kClaimUnused;
+
+    if (release)
+    {
+        spdlog::info("[RideService]: letting go of the reins of horse {:X} ({})", m_claim.MountId, m_claim.WasOnMount ? "got off" : "never got on");
+        SendRideRequest(RideAction::Release, m_claim.MountId);
+        m_claim = DriverClaim{};
+    }
+}
+
+void RideService::OnClaimLost(uint32_t aMountId, uint32_t aDriverId) noexcept
+{
+    // Already on the way off this horse (an answer to a mount request sent before we knew).
+    if (IsGivingUpMount(aMountId))
+        return;
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    const bool cGettingOn = (m_claim.MountId == aMountId && m_claim.State == DriverClaim::Status::Granted) || (pPlayer && IsOnMount(pPlayer));
+    m_claim = DriverClaim{};
+
+    if (cGettingOn)
+    {
+        // The game already put us on: off again first.
+        m_lostMount = LostMount{};
+        m_lostMount.Active = true;
+        m_lostMount.MountId = aMountId;
+        m_lostMount.DriverId = aDriverId;
+        m_lostMount.Since = std::chrono::steady_clock::now();
+        m_lostMount.NextDismount = m_lostMount.Since;
+        spdlog::info("[RideService]: {} has the reins of horse {:X}: the player gets off and on behind", aDriverId, aMountId);
+        Hud(fmt::format("{} got on first: you climb on behind them", NameOf(aDriverId)));
+        return;
+    }
+
+    spdlog::info("[RideService]: {} got the reins of horse {:X} first: the player gets on behind", aDriverId, aMountId);
+    Hud(fmt::format("{} got on first: you climb on behind them", NameOf(aDriverId)));
+    BoardBehind(aMountId);
+}
+
+void RideService::UpdateLostMount() noexcept
+{
+    if (!m_lostMount.Active)
+        return;
+    const auto cNow = std::chrono::steady_clock::now();
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    if (!pPlayer || pPlayer->IsDead() || cNow - m_lostMount.Since > kLostMountTimeout)
+    {
+        spdlog::warn("[RideService]: couldn't take the player off horse {:X}", m_lostMount.MountId);
+        m_lostMount = LostMount{};
+        return;
+    }
+
+    if (IsOnMount(pPlayer))
+    {
+        m_lostMount.Off = false;
+        if (cNow >= m_lostMount.NextDismount)
+        {
+            m_lostMount.NextDismount = cNow + kDismountRetry;
+            const bool cAccepted = Dismount(pPlayer);
+            spdlog::info("[RideService]: the player gets off horse {:X} (someone else's reins): dismount {}", m_lostMount.MountId, cAccepted);
+        }
+        return;
+    }
+    if (!m_lostMount.Off)
+    {
+        m_lostMount.Off = true;
+        m_lostMount.OffSince = cNow;
+    }
+    // Never seen on the horse: the mount animation may still be playing; give it time to end.
+    const bool cSettled = cNow - m_lostMount.OffSince >= kLostMountStand && cNow - m_lostMount.Since >= kLostMountNeverOn;
+    if (!cSettled)
+        return;
+    const uint32_t cMountId = m_lostMount.MountId;
+    m_lostMount = LostMount{};
+    spdlog::info("[RideService]: the player is off horse {:X}: on behind its driver", cMountId);
+    BoardBehind(cMountId);
+}
+
+void RideService::BoardBehind(uint32_t aMountId) noexcept
+{
+    m_nextBoardAllowed = std::chrono::steady_clock::now() + kBoardCooldown;
+    SendRideRequest(RideAction::Board, aMountId);
+    spdlog::info("[RideService]: asking for the seat behind the rider of horse {:X}", aMountId);
+}
+
+void RideService::OnUpdate(const UpdateEvent& acEvent) noexcept
+{
+    s_mainThreadId = GetCurrentThreadId();
+    s_frameDelta = std::clamp(static_cast<float>(acEvent.Delta), 0.001f, 0.25f);
     if (!m_transport.IsOnline())
         return;
+
+    UpdateClaim();
+    UpdateLostMount();
 
     const bool cActivateDown = (GetAsyncKeyState(kActivateKey) & 0x8000) != 0;
     const bool cPressed = cActivateDown && !m_activateWasDown;
@@ -637,6 +1002,7 @@ void RideService::OnUpdate(const UpdateEvent&) noexcept
 
     AnimateRemoteMounts();
     UpdateSeats();
+    UpdateSyncLinks();
     if (kTrace && std::chrono::steady_clock::now() < s_watchPlayerUntil)
         if (PlayerCharacter* pPlayer = PlayerCharacter::Get())
             spdlog::info("[RideTrace] player after getting off at ({:.0f}, {:.0f}, {:.0f})", pPlayer->position.x, pPlayer->position.y, pPlayer->position.z);
@@ -653,8 +1019,14 @@ void RideService::OnDisconnected(const DisconnectedEvent&) noexcept
     s_seatedFormIds.clear();
     s_holdPlayer = false;
     s_mountingUntil.clear();
+    s_priorityFormIds.clear();
+    s_riderMounts.clear();
+    for (auto& mount : s_lateMounts)
+        mount = 0;
     m_leaveSent = false;
     m_horseLost = false;
+    m_claim = DriverClaim{};
+    m_lostMount = LostMount{};
 }
 
 void RideService::TryBoardNearby() noexcept
@@ -688,10 +1060,7 @@ void RideService::TryBoard(Actor* apMount) noexcept
     if (cMountId == 0)
         return;
 
-    RideRequest request;
-    request.Action = RideAction::Board;
-    request.MountId = cMountId;
-    m_transport.Send(request);
+    SendRideRequest(RideAction::Board, cMountId);
     spdlog::info("[RideService]: asking for the seat behind the rider of horse {:X}", cMountId);
 }
 
@@ -733,6 +1102,7 @@ void RideService::OnNotifyRide(const NotifyRide& acMessage) noexcept
         {
             m_leaveSent = false;
             m_horseLost = false;
+            m_boardedAt = std::chrono::steady_clock::now();
             Hud(fmt::format("You climb on behind {}. Press E to get off.", NameOf(acMessage.DriverId)));
         }
         else if (acMessage.DriverId == cLocalId)
@@ -759,6 +1129,8 @@ void RideService::OnNotifyRide(const NotifyRide& acMessage) noexcept
             m_nextBoardAllowed = std::max(m_nextBoardAllowed, std::chrono::steady_clock::now() + kBoardCooldown);
             if (acMessage.Reason == RideReason::PlayerLeft)
                 Hud(fmt::format("{} left; you get off the horse", NameOf(acMessage.DriverId)));
+            else if (acMessage.Reason == RideReason::DriverGotOff)
+                Hud(fmt::format("{} got off; so do you", NameOf(acMessage.DriverId)));
             else
                 Hud("You get off the horse");
         }
@@ -767,8 +1139,41 @@ void RideService::OnNotifyRide(const NotifyRide& acMessage) noexcept
         break;
     }
     case RideEvent::Refused:
+        if (acMessage.PassengerId != cLocalId)
+            break;
+        if (m_claim.State == DriverClaim::Status::Pending && m_claim.MountId == acMessage.MountId)
+        {
+            // The server can't settle who drives that horse (it doesn't know it, say): get on as before.
+            spdlog::info("[RideService]: no reins for horse {:X} (reason {})", acMessage.MountId, static_cast<int>(acMessage.Reason));
+            const bool cGetOn = acMessage.Reason != RideReason::AlreadyRiding && acMessage.Reason != RideReason::MountDied;
+            if (cGetOn && m_claim.Replay)
+                ReplayActivation();
+            m_claim = DriverClaim{};
+            if (!cGetOn)
+                Hud(RefusalText(acMessage.Reason));
+            break;
+        }
+        Hud(RefusalText(acMessage.Reason));
+        break;
+    case RideEvent::ClaimGranted:
+        if (acMessage.PassengerId != cLocalId || m_claim.MountId != acMessage.MountId || m_claim.State != DriverClaim::Status::Pending)
+            break;
+    {
+        const auto cNow = std::chrono::steady_clock::now();
+        spdlog::info("[RideService]: the reins of horse {:X} are ours ({:.0f} ms after asking)", acMessage.MountId,
+                     std::chrono::duration<double, std::milli>(cNow - m_claim.Since).count());
+        m_claim.State = DriverClaim::Status::Granted;
+        m_claim.Since = cNow;
+        if (m_claim.Replay)
+        {
+            m_claim.Replay = false;
+            ReplayActivation();
+        }
+        break;
+    }
+    case RideEvent::ClaimLost:
         if (acMessage.PassengerId == cLocalId)
-            Hud(RefusalText(acMessage.Reason));
+            OnClaimLost(acMessage.MountId, acMessage.DriverId);
         break;
     default: break;
     }
@@ -824,6 +1229,18 @@ void RideService::UpdateSeats() noexcept
             seat.HasLastPlaced = false;
             seat.HasTrace = false;
             seat.LastStats = cNow;
+            seat.SeatBone = nullptr;
+            seat.SeatBoneRoot = nullptr;
+            seat.HasSeatBoneBase = false;
+            seat.Correction = NiPoint3{};
+            seat.HasLastSeatLocal = false;
+            seat.LateYaw = 0.f;
+            seat.HasSeatLocal = false;
+            seat.HasIntended = false;
+            seat.HasPrevError = false;
+            seat.HasPrevDriver = false;
+            seat.HasPrevHorseYaw = false;
+            seat.SyncSince = cNow;
             s_seatedFormIds.insert(pPassenger->formID);
 
             if (cLocal)
@@ -861,6 +1278,11 @@ void RideService::UpdateSeats() noexcept
         HoldCollisions(pPassenger, pMount, seat);
         if (kTrace)
             TraceSeat(pPassenger, pMount, seat);
+        if (seat.Phase == SeatPhase::Seated)
+            MeasureSync(pPassenger, pMount, seat);
+        else
+            seat.HasIntended = false;
+        seat.LatePlaced = false;
         if (seat.Phase != SeatPhase::Seated)
         {
             if (UpdateTransition(pPassenger, pMount, seat))
@@ -1536,6 +1958,12 @@ void RideService::PlaceOnHorse(Actor* apPassenger, Actor* apMount, uint32_t aDri
     aSeat.LastActorHeading = actorHeading;
     aSeat.LastPlaced = cFeet;
     aSeat.HasLastPlaced = true;
+    // What MeasureSync checks next frame, and LatePlace places from: the seat, plus what's left of the settling.
+    aSeat.IntendedLocal = aSeat.SeatLocal;
+    if (cSettle < 1.f)
+        aSeat.IntendedLocal = aSeat.IntendedLocal + aSeat.SettleOffset * (1.f - Smoothstep(cSettle));
+    aSeat.IntendedYaw = aSeat.SeatYaw;
+    aSeat.HasIntended = aSeat.HasSeatLocal;
 }
 
 NiPoint3 RideService::SeatFeet(Actor* apPassenger, Actor* apMount, uint32_t aDriverId, Seat& aSeat, float& aHeading) noexcept
@@ -1572,19 +2000,36 @@ NiPoint3 RideService::SeatFeet(Actor* apPassenger, Actor* apMount, uint32_t aDri
         aSeat.LateMove.y += (late.y - aSeat.LateMove.y) * kLateMoveSmoothing;
         aSeat.LateMove.z += (late.z - aSeat.LateMove.z) * kLateMoveSmoothing;
     }
+    const bool cV7 = s_syncMode.load(std::memory_order_relaxed) != 0;
+    // The horse also turns after our update (on its owner's client): as much as it did last frame (smoothed).
+    float drawnHeading = cHeading, drawnHeadingAlt = 0.f;
+    const bool cHasDrawnHeading = DrawnHeading(apMount, drawnHeading, drawnHeadingAlt);
+    if (cV7 && cHasDrawnHeading && aSeat.HasHorseAtUpdate)
+    {
+        float lateYaw = WrapAngle(drawnHeading - aSeat.HeadingAtUpdate);
+        if (std::abs(lateYaw) > kMaxLateYaw || GetFloatVariable(apMount, "Speed") < kMoveStopSpeed)
+            lateYaw = 0.f;
+        aSeat.LateYaw += (lateYaw - aSeat.LateYaw) * kLateYawSmoothing;
+    }
+    else
+        aSeat.LateYaw = 0.f;
     aSeat.HorseAtUpdate = apMount->position;
     aSeat.HeadingAtUpdate = cHeading;
     aSeat.HasHorseAtUpdate = true;
     const NiPoint3 cHorse = apMount->position + ToWorld(aSeat.LateMove, cHeading);
+    const float cHeadingNow = WrapAngle(cHeading + aSeat.LateYaw);
     const NiPoint3 cDrawnHorse = cHasHorseRoot ? horseRoot : apMount->position;
+    if (!cHasDrawnHeading)
+        drawnHeading = cHeading;
 
     // Where the driver sits on the horse, smoothed: the passenger is held to the horse, not to every wobble of the
     // driver's copy (which is moved on its own).
     NiPoint3 driverRoot;
     const bool cHasDriverRoot = pDriver && RootPosition(pDriver, driverRoot) && DistanceSquared(driverRoot, cDrawnHorse) < kMaxHipOffset * kMaxHipOffset;
-    if (cHasDriverRoot)
+    // Only once the driver sits on the horse: getting on, they stand beside it (both pressed E together).
+    const NiPoint3 cDriverLocal = cHasDriverRoot ? ToLocal(driverRoot - cDrawnHorse, cHeading) : NiPoint3{};
+    if (cHasDriverRoot && cDriverLocal.z >= kRiderMinHeight && cDriverLocal.x * cDriverLocal.x + cDriverLocal.y * cDriverLocal.y <= kRiderReach * kRiderReach)
     {
-        const NiPoint3 cDriverLocal = ToLocal(driverRoot - cDrawnHorse, cHeading);
         if (!aSeat.HasDriverLocal)
             aSeat.DriverLocal = cDriverLocal;
         else
@@ -1606,17 +2051,31 @@ NiPoint3 RideService::SeatFeet(Actor* apPassenger, Actor* apMount, uint32_t aDri
             aSeat.IdleYaw = WrapAngle(aSeat.IdleYaw + WrapAngle(cYaw - aSeat.IdleYaw) * kIdleYawSmoothing);
     }
     // The riding pose faces the actor's heading; only the cart idle sits at an angle to it.
-    const float cActorHeading = WrapAngle(cHeading - (!aSeat.RiderPose && aSeat.HasIdleYaw ? aSeat.IdleYaw : 0.f));
+    const float cActorHeading = WrapAngle((cV7 ? cHeadingNow : cHeading) - (!aSeat.RiderPose && aSeat.HasIdleYaw ? aSeat.IdleYaw : 0.f));
+    const float cSeatHeading = cV7 ? cHeadingNow : cHeading;
 
     NiPoint3 feet;
-    if (aSeat.RiderPose && aSeat.HasDriverLocal)
+    if (aSeat.RiderPose)
     {
         // Riding pose: same pose as the driver, so the passenger's feet (the actor's root) go where the driver's are,
         // moved back along the horse. The riding animation then moves the body with the gait, as it does the driver's.
-        NiPoint3 local = aSeat.DriverLocal;
+        // (Until the driver's copy sits on the horse, where a rider sits.)
+        NiPoint3 local = aSeat.HasDriverLocal ? aSeat.DriverLocal : NiPoint3(glm::vec3(0.f, 0.f, kDefaultDriverUp));
         local.x -= kSeatBack;
         local.z += kSeatUp;
-        feet = cHorse + ToWorld(local, cHeading);
+        if (cV7)
+        {
+            // On the horse's back: the seat moves with the bone under it (the gait's bob, the back tilting on a slope)
+            // as the driver moves with the saddle. A jump (the bone found, lost) fades instead of snapping.
+            local = local + SeatBob(apMount, cDrawnHorse, drawnHeading, local, aSeat);
+            if (aSeat.HasLastSeatLocal && Length(local - aSeat.LastSeatLocal) > kSeatJump)
+                aSeat.Correction = aSeat.Correction - (local - aSeat.LastSeatLocal);
+            aSeat.LastSeatLocal = local;
+            aSeat.HasLastSeatLocal = true;
+            aSeat.Correction = aSeat.Correction * std::exp(-s_frameDelta / kCorrectionTime);
+            local = local + aSeat.Correction;
+        }
+        feet = cHorse + ToWorld(local, cSeatHeading);
     }
     else
     {
@@ -1654,6 +2113,9 @@ NiPoint3 RideService::SeatFeet(Actor* apPassenger, Actor* apMount, uint32_t aDri
         feet = seat - ToWorld(cHipOffset, cActorHeading);
     }
 
+    aSeat.SeatLocal = ToLocal(feet - cHorse, cSeatHeading);
+    aSeat.SeatYaw = WrapAngle(cActorHeading - cSeatHeading);
+    aSeat.HasSeatLocal = true;
     aHeading = cActorHeading;
     return feet;
 }
@@ -1661,6 +2123,9 @@ NiPoint3 RideService::SeatFeet(Actor* apPassenger, Actor* apMount, uint32_t aDri
 void RideService::TakeOffHorse(uint32_t aPassengerId, Seat& aSeat) noexcept
 {
     const bool cLocal = aPassengerId == m_transport.GetLocalPlayerId();
+    if (aSeat.Sync.Error.Count > 0)
+        LogSyncWindow(fmt::format("{:X} (last)", aSeat.SeatedFormId).c_str(), aSeat.Sync);
+    aSeat.Sync = RideSyncWindow{};
 
     if (aSeat.SeatedFormId != 0)
     {
@@ -1698,6 +2163,200 @@ void RideService::TakeOffHorse(uint32_t aPassengerId, Seat& aSeat) noexcept
     }
 }
 
+NiPoint3 RideService::SeatBob(Actor* apMount, const NiPoint3& acDrawnHorse, float aDrawnHeading, const NiPoint3& acSeatLocal, Seat& aSeat) noexcept
+{
+    NiNode* pRoot = apMount->GetNiNode();
+    if (!pRoot)
+        return NiPoint3{};
+    if (aSeat.SeatBoneRoot != pRoot)
+    {
+        // The horse's node nearest the seat, along its spine (sideways counts three times).
+        aSeat.SeatBoneRoot = pRoot;
+        aSeat.SeatBone = nullptr;
+        aSeat.HasSeatBoneBase = false;
+        float best = kSeatBoneReach * kSeatBoneReach;
+        NiPoint3 bestLocal{};
+        TiltedPhoques::Vector<NiAVObject*> pending{pRoot};
+        size_t visited = 0;
+        while (!pending.empty() && visited < 512)
+        {
+            NiAVObject* pObject = pending.back();
+            pending.pop_back();
+            ++visited;
+            NiNode* pNode = AsNode(pObject);
+            if (!pNode)
+                continue;
+            if (pNode != pRoot)
+            {
+                const NiPoint3 cLocal = ToLocal(WorldTranslate(pNode) - acDrawnHorse, aDrawnHeading);
+                const float cDx = cLocal.x - acSeatLocal.x, cDy = (cLocal.y - acSeatLocal.y) * 3.f, cDz = cLocal.z - acSeatLocal.z;
+                const float cDistance = cDx * cDx + cDy * cDy + cDz * cDz;
+                if (cDistance < best)
+                {
+                    best = cDistance;
+                    aSeat.SeatBone = pNode;
+                    bestLocal = cLocal;
+                }
+            }
+            if (pNode->children.data)
+                for (uint32_t i = 0; i < pNode->children.length; ++i)
+                    if (pNode->children.data[i])
+                        pending.push_back(pNode->children.data[i]);
+        }
+        spdlog::info("[RideSync] horse {:X}: seat bone {} at fwd {:.0f} right {:.0f} up {:.0f} for the seat at {:.0f} {:.0f} {:.0f} ({} nodes)", apMount->formID,
+                     aSeat.SeatBone ? "found" : "not found", bestLocal.x, bestLocal.y, bestLocal.z, acSeatLocal.x, acSeatLocal.y, acSeatLocal.z, visited);
+    }
+    if (!aSeat.SeatBone)
+        return NiPoint3{};
+
+    const NiPoint3 cLocal = ToLocal(WorldTranslate(aSeat.SeatBone) - acDrawnHorse, aDrawnHeading);
+    if (!aSeat.HasSeatBoneBase)
+    {
+        aSeat.SeatBoneBase = cLocal;
+        aSeat.HasSeatBoneBase = true;
+        aSeat.SeatBoneSince = std::chrono::steady_clock::now();
+    }
+    NiPoint3 bob = cLocal - aSeat.SeatBoneBase;
+    if (std::abs(bob.x) > kMaxBob || std::abs(bob.y) > kMaxBob || std::abs(bob.z) > kMaxBob)
+    {
+        // Not a bone that moves with the horse's back after all.
+        spdlog::info("[RideSync] horse {:X}: seat bone moved {:.0f} {:.0f} {:.0f}; dropped", apMount->formID, bob.x, bob.y, bob.z);
+        aSeat.SeatBone = nullptr;
+        return NiPoint3{};
+    }
+    return bob;
+}
+
+void RideService::MeasureSync(Actor* apPassenger, Actor* apMount, Seat& aSeat) noexcept
+{
+    // Everything as drawn last frame, against where the passenger was meant to be then (in the horse's axes).
+    NiPoint3 horseRoot, passengerRoot;
+    float horseYaw = 0.f, passengerYaw = 0.f, alt = 0.f;
+    if (!aSeat.HasIntended || !RootPosition(apMount, horseRoot) || !RootPosition(apPassenger, passengerRoot) || !DrawnHeading(apMount, horseYaw, alt) ||
+        !DrawnHeading(apPassenger, passengerYaw, alt))
+    {
+        aSeat.HasPrevError = false;
+        aSeat.HasPrevDriver = false;
+        aSeat.HasPrevHorseYaw = false;
+        return;
+    }
+    constexpr float cDegrees = 57.2958f;
+    const auto cNow = std::chrono::steady_clock::now();
+    RideSyncWindow frame{};
+
+    const NiPoint3 cLocal = ToLocal(passengerRoot - horseRoot, horseYaw);
+    const NiPoint3 cError = cLocal - aSeat.IntendedLocal;
+    frame.Error.Add(Length(cError));
+    if (aSeat.HasPrevError)
+        frame.Jitter.Add(Length(cError - aSeat.PrevError));
+    aSeat.PrevError = cError;
+    aSeat.HasPrevError = true;
+    frame.Yaw.Add(std::abs(WrapAngle(passengerYaw - horseYaw - aSeat.IntendedYaw)) * cDegrees);
+
+    Actor* pDriver = ActorOf(aSeat.DriverId);
+    NiPoint3 driverRoot;
+    if (pDriver && pDriver != apPassenger && RootPosition(pDriver, driverRoot))
+    {
+        const NiPoint3 cDriverLocal = ToLocal(driverRoot - horseRoot, horseYaw);
+        const NiPoint3 cPair = cLocal - cDriverLocal;
+        if (aSeat.HasPrevDriver)
+        {
+            frame.DriverJitter.Add(Length(cDriverLocal - aSeat.PrevDriverLocal));
+            frame.PairJitter.Add(Length(cPair - aSeat.PrevPair));
+        }
+        aSeat.PrevDriverLocal = cDriverLocal;
+        aSeat.PrevPair = cPair;
+        aSeat.HasPrevDriver = true;
+    }
+    else
+        aSeat.HasPrevDriver = false;
+
+    const float cSpeed = GetFloatVariable(apMount, "Speed");
+    float turn = 0.f;
+    if (aSeat.HasPrevHorseYaw)
+    {
+        const float cDt = std::max(std::chrono::duration<float>(cNow - aSeat.PrevMeasure).count(), 0.001f);
+        turn = std::abs(WrapAngle(horseYaw - aSeat.PrevHorseYaw)) * cDegrees / cDt;
+    }
+    aSeat.PrevHorseYaw = horseYaw;
+    aSeat.HasPrevHorseYaw = true;
+    aSeat.PrevMeasure = cNow;
+    frame.Speed.Add(cSpeed);
+    frame.Turn.Add(turn);
+    if (aSeat.LatePlaced)
+        frame.LatePlaced = 1;
+
+    const bool cLocalPassenger = apPassenger == PlayerCharacter::Get();
+    const std::string cKey = fmt::format("{} mode {} {}", cLocalPassenger ? "passenger's client" : "other client", s_syncMode.load(), GaitOf(cSpeed, turn));
+    s_syncTotals[cKey].Merge(frame);
+    aSeat.Sync.Merge(frame);
+
+    if (cNow - aSeat.SyncSince >= kSyncInterval)
+    {
+        LogSyncWindow(fmt::format("{:X} on {:X} ({}, mode {})", apPassenger->formID, apMount->formID, cLocalPassenger ? "passenger's client" : "other client",
+                                  s_syncMode.load())
+                          .c_str(),
+                      aSeat.Sync);
+        aSeat.Sync = RideSyncWindow{};
+        aSeat.SyncSince = cNow;
+    }
+}
+
+void RideService::LatePlace(Actor* apMount) noexcept
+{
+    for (auto itor = m_seats.begin(); itor != m_seats.end(); ++itor)
+    {
+        Seat& seat = itor.value();
+        if (seat.SeatedMountFormId != apMount->formID || seat.Phase != SeatPhase::Seated || !seat.HasIntended)
+            continue;
+        Actor* pPassenger = Cast<Actor>(TESForm::GetById(seat.SeatedFormId));
+        if (!pPassenger || pPassenger == PlayerCharacter::Get())
+            continue;
+        // The horse is where it will be drawn now: no prediction needed.
+        const float cHeading = apMount->rotation.z;
+        const NiPoint3 cFeet = apMount->position + ToWorld(seat.IntendedLocal, cHeading);
+        PlacePassenger(pPassenger, cFeet, seat);
+        pPassenger->SetRotation(0.f, 0.f, WrapAngle(cHeading + seat.IntendedYaw));
+        seat.LastPlaced = cFeet;
+        seat.LastActorHeading = WrapAngle(cHeading + seat.IntendedYaw);
+        seat.LatePlaced = true;
+    }
+}
+
+void RideService::UpdateSyncLinks() noexcept
+{
+    s_priorityFormIds.clear();
+    s_riderMounts.clear();
+    size_t lateCount = 0;
+    if (s_syncMode.load() != 0)
+    {
+        PlayerCharacter* pPlayer = PlayerCharacter::Get();
+        for (auto itor = m_seats.begin(); itor != m_seats.end(); ++itor)
+        {
+            const Seat& seat = itor->second;
+            if (seat.SeatedFormId == 0 || seat.Phase == SeatPhase::Leaving)
+                continue;
+            Actor* pMount = Cast<Actor>(TESForm::GetById(seat.SeatedMountFormId));
+            if (!pMount)
+                continue;
+            Actor* pDriver = ActorOf(seat.DriverId);
+            if (!pMount->GetExtension()->IsRemote())
+            {
+                // Our horse: the game moves it after our update (see OnActorProcessed), and its snapshots go out every frame.
+                s_priorityFormIds.push_back(pMount->formID);
+                if (pDriver && pDriver == pPlayer)
+                    s_priorityFormIds.push_back(pDriver->formID);
+                if (s_syncMode.load() == 2 && lateCount < std::size(s_lateMounts))
+                    s_lateMounts[lateCount++] = pMount->formID;
+            }
+            else if (pDriver && pDriver != pPlayer && pDriver->GetExtension()->IsRemote())
+                s_riderMounts[pDriver->formID] = pMount->formID;
+        }
+    }
+    for (size_t i = lateCount; i < std::size(s_lateMounts); ++i)
+        s_lateMounts[i] = 0;
+}
+
 void RideService::WatchLocalSeat() noexcept
 {
     auto itor = m_seats.find(m_transport.GetLocalPlayerId());
@@ -1726,7 +2385,9 @@ void RideService::WatchLocalSeat() noexcept
         m_horseLostSince = cNow;
         return;
     }
-    if (cNow - m_horseLostSince > kHorseLostGrace)
+    // Just boarded behind a driver who is still getting on (both pressed E together): give them time.
+    const auto cGrace = cNow - m_boardedAt < kBoardingGrace ? kHorseLostGraceBoarding : kHorseLostGrace;
+    if (cNow - m_horseLostSince > cGrace)
         SendLeave();
 }
 

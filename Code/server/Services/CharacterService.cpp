@@ -1,4 +1,5 @@
 #include <Services/CharacterService.h>
+#include <Services/RideService.h>
 #include <Components.h>
 #include <GameServer.h>
 #include <World.h>
@@ -513,6 +514,11 @@ void CharacterService::OnMountRequest(const PacketEvent<MountRequest>& acMessage
         spdlog::warn("Rejected mount request from player {:X} because actor {:X} is not a mount", acMessage.pPlayer->GetId(), message.MountId);
         return;
     }
+
+    // A player getting on a horse another player already drives: they lost the race for the reins, and their client
+    // takes them off again and puts them on behind the driver, see RideService.
+    if (acMessage.pPlayer->GetCharacter() == cRiderEntity && !m_world.ctx().at<RideService>().MayMount(acMessage.pPlayer, message.MountId))
+        return;
 
     const auto& riderOwner = view.get<OwnerComponent>(*riderIt);
     const auto& mountOwner = view.get<OwnerComponent>(*mountIt);

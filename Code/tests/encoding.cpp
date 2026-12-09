@@ -964,6 +964,65 @@ TEST_CASE("Ride messages", "[encoding.packets]")
     }
 }
 
+TEST_CASE("Ride claim messages", "[encoding.packets]")
+{
+    // Asking for the reins, and letting go of them.
+    for (const RideAction cAction : {RideAction::Claim, RideAction::Release})
+    {
+        Buffer buff(100);
+        RideRequest sendMessage, recvMessage;
+        sendMessage.Action = cAction;
+        sendMessage.MountId = 0xFFFFFF;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+        REQUIRE(recvMessage.Action == cAction);
+        REQUIRE(recvMessage.MountId == 0xFFFFFF);
+    }
+    // The answers: granted, or lost to the player who asked first.
+    for (const RideEvent cEvent : {RideEvent::ClaimGranted, RideEvent::ClaimLost})
+    {
+        Buffer buff(100);
+        NotifyRide sendMessage, recvMessage;
+        sendMessage.Event = cEvent;
+        sendMessage.PassengerId = 2;
+        sendMessage.DriverId = cEvent == RideEvent::ClaimLost ? 1u : 2u;
+        sendMessage.MountId = 0xABCDE;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+        REQUIRE(recvMessage.Event == cEvent);
+        REQUIRE(recvMessage.DriverId == sendMessage.DriverId);
+    }
+    // The reasons a ride ends that came with the claims.
+    for (const RideReason cReason : {RideReason::DriverGotOff, RideReason::MountDied})
+    {
+        Buffer buff(100);
+        NotifyRide sendMessage, recvMessage;
+        sendMessage.Event = RideEvent::Left;
+        sendMessage.PassengerId = 3;
+        sendMessage.DriverId = 1;
+        sendMessage.MountId = 77;
+        sendMessage.Reason = cReason;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+        REQUIRE(recvMessage.Reason == cReason);
+    }
+}
+
 TEST_CASE("Fast travel messages", "[encoding.packets]")
 {
     {

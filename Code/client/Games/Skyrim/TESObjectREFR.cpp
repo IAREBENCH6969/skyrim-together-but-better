@@ -1074,8 +1074,9 @@ bool TP_MAKE_THISCALL(HookActivate, TESObjectREFR, TESObjectREFR* apActivator, u
 {
     Actor* pActivator = Cast<Actor>(apActivator);
 
-    // Climbing on behind another player's horse, or anything at all while sitting behind them: the ride handles it.
-    if (pActivator && pActivator == PlayerCharacter::Get() && World::Get().GetRideService().HandleActivate(apThis))
+    // Climbing on behind another player's horse, anything at all while sitting behind them, or getting on a horse before
+    // the server said we may drive it: the ride handles it.
+    if (pActivator && pActivator == PlayerCharacter::Get() && World::Get().GetRideService().HandleActivate(apThis, aUnk1, apObjectToGet, aCount, aDefaultProcessing))
         return true;
 
     // Another player's Hearthfire house shown in this game: its drafting table and workbenches aren't ours to use.

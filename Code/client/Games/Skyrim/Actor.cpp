@@ -1253,7 +1253,10 @@ char TP_MAKE_THISCALL(HookActorProcess, Actor, float aDeltaTime)
         return 0;
     }
 
-    return TiltedPhoques::ThisCall(RealActorProcess, apThis, aDeltaTime);
+    const char cResult = TiltedPhoques::ThisCall(RealActorProcess, apThis, aDeltaTime);
+    // A horse carrying a passenger has just moved: the passenger goes with it, see RideService.
+    RideService::OnActorProcessed(apThis);
+    return cResult;
 }
 
 TP_THIS_FUNCTION(TProcessTracking, void, Actor, float aDelta);
