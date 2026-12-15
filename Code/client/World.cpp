@@ -28,6 +28,7 @@
 #include <Services/FastTravelService.h>
 #include <Services/SkyBuildService.h>
 #include <Services/HearthfireService.h>
+#include <Services/RaceMenuService.h>
 
 #include <Events/PreUpdateEvent.h>
 #include <Events/UpdateEvent.h>
@@ -69,6 +70,7 @@ World::World()
     ctx().emplace<FastTravelService>(*this, m_dispatcher, m_transport);
     ctx().emplace<SkyBuildService>(*this, m_dispatcher, m_transport);
     ctx().emplace<HearthfireService>(*this, m_dispatcher, m_transport);
+    ctx().emplace<RaceMenuService>(*this, m_dispatcher, m_transport);
 
     BehaviorVar::Get()->Init();
 }

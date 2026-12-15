@@ -11,5 +11,8 @@ struct FaceGenComponent
     FaceGenComponent() noexcept {}
 
     bool Generated{false};
+    // The head geometry the tints were put on: when the head is rebuilt (RaceMenu presets, 3D reloads) it's new
+    // geometry that needs them again.
+    const void* FaceGeometry{nullptr};
     Tints FaceTints{};
 };

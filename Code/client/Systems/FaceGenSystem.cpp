@@ -64,12 +64,13 @@ void FaceGenSystem::Update(World& aWorld, Actor* apActor, FaceGenComponent& aFac
     POINTER_SKYRIMSE(TCreateTints, CreateTints, 27040);
     POINTER_SKYRIMSE(TextureHolder, s_textureHolder, 411393);
 
-    if (aFaceGenComponent.Generated)
-        return;
-
     auto pTriBasedGeom = GetHeadTriBasedGeom(apActor, 1);
 
     if (!pTriBasedGeom)
+        return;
+
+    // Already on this head. A rebuilt head (RaceMenu presets, 3D reloads) is new geometry that needs the tints again.
+    if (aFaceGenComponent.Generated && aFaceGenComponent.FaceGeometry == pTriBasedGeom)
         return;
 
     BSShaderProperty* pShaderProperty = niptr_cast<BSShaderProperty>(pTriBasedGeom->effect);
@@ -126,6 +127,7 @@ void FaceGenSystem::Update(World& aWorld, Actor* apActor, FaceGenComponent& aFac
         pMaterial->renderedTexture = pTexture;
 
         aFaceGenComponent.Generated = true;
+        aFaceGenComponent.FaceGeometry = pTriBasedGeom;
     }
 
     pShaderProperty->DecRef();
