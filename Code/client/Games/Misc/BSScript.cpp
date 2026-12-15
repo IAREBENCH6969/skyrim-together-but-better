@@ -20,11 +20,34 @@ TBindEverythingToScript* RealBindEverythingToScript = nullptr;
 TSignaturesMatch* RealSignaturesMatch = nullptr;
 TCompareVariables* RealCompareVariables = nullptr;
 
+namespace
+{
+bool IsExecutable(const void* apAddress) noexcept
+{
+    MEMORY_BASIC_INFORMATION info{};
+    if (!apAddress || !VirtualQuery(apAddress, &info, sizeof(info)) || info.State != MEM_COMMIT)
+        return false;
+    return info.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY);
+}
+
+// The game and plugins built on the original CommonLibSSE store a plain function pointer here. Plugins built on
+// CommonLibSSE NG (RaceMenu 0.5, for one) store a std::function instead, so the field starts with the vtable of
+// MSVC's in-place _Func_impl_no_alloc, followed by the function pointer it wraps.
+void* NativeCallback(NativeFunction* apFunction) noexcept
+{
+    void* pFunction = apFunction->functionAddress;
+    if (IsExecutable(pFunction))
+        return pFunction;
+    void* pWrapped = *reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(&apFunction->functionAddress) + sizeof(void*));
+    return IsExecutable(pWrapped) ? pWrapped : nullptr;
+}
+} // namespace
+
 void TP_MAKE_THISCALL(HookRegisterPapyrusFunction, BSScript::IVirtualMachine, NativeFunction* apFunction)
 {
     auto& runner = World::Get().GetRunner();
 
-    PapyrusFunctionRegisterEvent event(apFunction->functionName.AsAscii(), apFunction->typeName.AsAscii(), apFunction->functionAddress);
+    PapyrusFunctionRegisterEvent event(apFunction->functionName.AsAscii(), apFunction->typeName.AsAscii(), NativeCallback(apFunction));
 
     runner.Trigger(std::move(event));
 

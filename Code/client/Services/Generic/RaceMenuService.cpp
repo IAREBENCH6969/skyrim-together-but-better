@@ -45,9 +45,26 @@ constexpr auto kResolveTimeout = std::chrono::seconds(30);
 constexpr uint32_t kApplyAll = 1 | 2 | 4 | 8;
 
 struct StaticFunctionTag;
-// SKSE natives take (StaticFunctionTag*, arguments...): no VM or stack id, unlike the game's own.
-using TSaveCharacterPreset = void (*)(StaticFunctionTag*, Actor*, BSFixedString);
-using TLoadCharacterPresetEx = bool (*)(StaticFunctionTag*, Actor*, BSFixedString, void* /* BGSColorForm* */, uint32_t);
+// SKSE natives take (StaticFunctionTag*, arguments...): no VM or stack id, unlike the game's own. RaceMenu takes its
+// strings as CommonLibSSE's BSFixedString by value; that type has a copy constructor, so MSVC passes the address of
+// a copy instead, and the called function destroys that copy (see NativeString).
+using TSaveCharacterPreset = void (*)(StaticFunctionTag*, Actor*, BSFixedString*);
+using TLoadCharacterPresetEx = bool (*)(StaticFunctionTag*, Actor*, BSFixedString*, void* /* BGSColorForm* */, uint32_t);
+
+// A by-value string argument for a native. The native destroys it (giving back its string cache reference), so it
+// is never destroyed here. Our BSFixedString has the same layout: one pointer into the game's string cache.
+class NativeString
+{
+public:
+    explicit NativeString(const char* acpText) noexcept { new (m_storage) BSFixedString(acpText); }
+    NativeString(const NativeString&) = delete;
+    NativeString& operator=(const NativeString&) = delete;
+
+    BSFixedString* Get() noexcept { return reinterpret_cast<BSFixedString*>(m_storage); }
+
+private:
+    alignas(BSFixedString) std::byte m_storage[sizeof(BSFixedString)];
+};
 
 uint32_t Fnv1a(const std::string& acData) noexcept
 {
@@ -178,7 +195,8 @@ void RaceMenuService::SendLocalLook() noexcept
     std::filesystem::create_directories(kPresetFolder, error);
 
     const std::string cName = std::string(kPresetPrefix) + kLocalPreset;
-    reinterpret_cast<TSaveCharacterPreset>(const_cast<void*>(m_pSavePreset))(nullptr, pPlayer, BSFixedString(cName.c_str()));
+    NativeString name(cName.c_str());
+    reinterpret_cast<TSaveCharacterPreset>(const_cast<void*>(m_pSavePreset))(nullptr, pPlayer, name.Get());
 
     std::ifstream file(PresetFile(kLocalPreset), std::ios::binary);
     if (!file)
@@ -327,7 +345,8 @@ void RaceMenuService::ApplyRemoteLooks() noexcept
         }
 
         const std::string cPreset = std::string(kPresetPrefix) + cName;
-        const bool cLoaded = reinterpret_cast<TLoadCharacterPresetEx>(const_cast<void*>(m_pLoadPreset))(nullptr, pActor, BSFixedString(cPreset.c_str()), nullptr, kApplyAll);
+        NativeString preset(cPreset.c_str());
+        const bool cLoaded = reinterpret_cast<TLoadCharacterPresetEx>(const_cast<void*>(m_pLoadPreset))(nullptr, pActor, preset.Get(), nullptr, kApplyAll);
 
         // Put on or not, don't retry this one every half second; a new look or a new character tries again.
         look.AppliedVersion = look.ReadyVersion;
