@@ -288,8 +288,10 @@ Actor* RaceMenuService::RemoteActorOf(uint32_t aPlayerId) const noexcept
 void RaceMenuService::ApplyRemoteLooks() noexcept
 {
     const auto cNow = std::chrono::steady_clock::now();
-    for (auto& [playerId, look] : m_remote)
+    for (auto it = m_remote.begin(); it != m_remote.end(); ++it)
     {
+        const uint32_t playerId = it->first;
+        RemoteLook& look = it.value(); // hopscotch_map: it->second is const
         if (look.Json.empty())
             continue;
 
