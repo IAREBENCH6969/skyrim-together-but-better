@@ -4,12 +4,15 @@ An unofficial add-on for [Skyrim Together Reborn](https://github.com/tiltedphoqu
 with extra co-op features. All credit for Skyrim Together goes to the Tilted Phoques team; this repository only adds
 the changes below on top of their `dev` branch, under the same GPL-3.0 license.
 
-**Latest: [v1.4.3](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.4.3-addon)**, a small add-on that
+**Latest: [v1.4.4](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.4.4-addon)**, a small add-on that
 installs beside the official Skyrim Together Reborn files and replaces none of them.
 
 ## Features
 
-- **Hearthfire house sync** *(new in v1.4)*: the Lakeview Manor, Windstad Manor or Heljarchen Hall you build shows up
+- **RaceMenu characters are shared** *(new in v1.4.4)*: other players see your RaceMenu look (extra face sliders,
+  sculpting, overlays/tattoos, body morphs, bone scales). Needs [RaceMenu](https://www.nexusmods.com/skyrimspecialedition/mods/19080)
+  on each player's game (works with RaceMenu 0.5.0.0 for 1.7.104); players without it just see the vanilla look.
+- **Hearthfire house sync** *(v1.4)*: the Lakeview Manor, Windstad Manor or Heljarchen Hall you build shows up
   in the other players' games, and they can walk in and look around. Only the owner can use the building tools on
   their plot. When a player leaves the session, their own game's plots go back exactly as they were.
 - **SkyBuild sync** *(v1.3.1)*: with [SkyBuild](https://www.nexusmods.com/skyrimspecialedition/mods/196275)
@@ -49,10 +52,12 @@ players can't join add-on servers.
   working.
 - Optional: **[SkyBuild](https://www.nexusmods.com/skyrimspecialedition/mods/196275)** 0.0.3b for shared building, with
   the co-op `SkyBuild.dll` from the release zip in place of its own.
+- Optional: **[RaceMenu](https://www.nexusmods.com/skyrimspecialedition/mods/19080)** 0.5.0.0 (for 1.7.104) to share
+  RaceMenu looks.
 
 ## Download and install
 
-Download `SkyrimTogetherButBetter-v1.4.3-addon.zip` from the
+Download `SkyrimTogetherButBetter-v1.4.4-addon.zip` from the
 [Releases](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases) page. Full steps for Mod Organizer 2,
 Vortex and manual installs are in the README inside the zip. In short:
 
@@ -67,6 +72,12 @@ Vortex and manual installs are in the README inside the zip. In short:
 
 ## Changelog
 
+- **v1.4.4** (add-on): RaceMenu characters are shared.
+  - Other players see your RaceMenu look: extra face sliders, sculpting, overlays/tattoos, body morphs and bone
+    scales. Needs RaceMenu on each player's game (works with RaceMenu 0.5.0.0 for 1.7.104); players without it just
+    see the vanilla look.
+  - Works with RaceMenu builds made with CommonLibSSE NG (fixes a crash when a look was shared on connect).
+  - The server only accepts the exact same build, so every player and the host need v1.4.4.
 - **v1.4.3** (add-on): smoother horse sharing.
   - When both players get on the same free horse at the same moment, the server decides: the first one it hears
     drives, and the other is seated behind them on every player's screen. Before, both could end up driving.
