@@ -4,7 +4,7 @@ An unofficial add-on for [Skyrim Together Reborn](https://github.com/tiltedphoqu
 with extra co-op features. All credit for Skyrim Together goes to the Tilted Phoques team; this repository only adds
 the changes below on top of their `dev` branch, under the same GPL-3.0 license.
 
-**Latest: [v1.4.4](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.4.4-addon)**, a small add-on that
+**Latest: [v1.4.5](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases/tag/v1.4.5-addon)**, a small add-on that
 installs beside the official Skyrim Together Reborn files and replaces none of them.
 
 ## Features
@@ -57,7 +57,7 @@ players can't join add-on servers.
 
 ## Download and install
 
-Download `SkyrimTogetherButBetter-v1.4.4-addon.zip` from the
+Download `SkyrimTogetherButBetter-v1.4.5-addon.zip` from the
 [Releases](https://github.com/IAREBENCH6969/skyrim-together-but-better/releases) page. Full steps for Mod Organizer 2,
 Vortex and manual installs are in the README inside the zip. In short:
 
@@ -72,6 +72,10 @@ Vortex and manual installs are in the README inside the zip. In short:
 
 ## Changelog
 
+- **v1.4.5** (add-on): TPProcessButBetter helper processes now close themselves when the game exits or is killed.
+  - Before, killing or crashing `SkyrimTogetherButBetter.exe` could leave its `TPProcessButBetter.exe` processes
+    running in the background.
+  - The server only accepts the exact same build, so every player and the host need v1.4.5.
 - **v1.4.4** (add-on): RaceMenu characters are shared.
   - Other players see your RaceMenu look: extra face sliders, sculpting, overlays/tattoos, body morphs and bone
     scales. Needs RaceMenu on each player's game (works with RaceMenu 0.5.0.0 for 1.7.104); players without it just
