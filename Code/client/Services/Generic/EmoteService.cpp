@@ -327,15 +327,9 @@ void EmoteService::Play(const String& acEvent) noexcept
     m_pPending = nullptr;
     if (!SendEvent(pPlayer, cpEmote->Event))
     {
-        // Weapon out: the idle can't play, say why.
-        if (pPlayer->actorState.IsWeaponDrawn())
-        {
-            spdlog::info("[EmoteService]: {} refused by the behavior graph (weapon drawn)", cpEmote->Event);
-            Utils::ShowHudMessage("Put your weapon away to do that");
-            return;
-        }
         // Most often the last emote is still playing and the graph won't leave it for a new idle: stand up first and
-        // play the new one on the next frame (see PlayPendingEmote).
+        // play the new one on the next frame (see PlayPendingEmote). This also goes for a drawn weapon, since some
+        // emotes (Clean sword) draw it while they play; a weapon the player really holds is reported after the tries.
         StopEmote(pPlayer);
         m_pPending = cpEmote;
         m_pendingTries = 0;
@@ -369,8 +363,9 @@ void EmoteService::PlayPendingEmote() noexcept
     if (++m_pendingTries < kPendingTries)
         return;
 
-    spdlog::info("[EmoteService]: {} refused by the behavior graph, even after standing up", cpEmote->Event);
-    Utils::ShowHudMessage("You can't do that right now");
+    const bool cWeaponDrawn = pPlayer->actorState.IsWeaponDrawn();
+    spdlog::info("[EmoteService]: {} refused by the behavior graph, even after standing up (weapon drawn: {})", cpEmote->Event, cWeaponDrawn);
+    Utils::ShowHudMessage(cWeaponDrawn ? "Put your weapon away to do that" : "You can't do that right now");
     m_pPending = nullptr;
 }
 
