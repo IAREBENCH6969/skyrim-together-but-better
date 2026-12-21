@@ -416,6 +416,7 @@ void EmoteService::OnNotifyEmote(const NotifyEmote& acMessage) noexcept
     emote.Event = acMessage.Event;
     emote.Looping = acMessage.Looping;
     emote.PlayedOn = 0;
+    emote.Stopped = false;
     emote.Received = std::chrono::steady_clock::now();
 }
 
@@ -447,6 +448,16 @@ void EmoteService::PlayRemoteEmotes() noexcept
 
         const bool cPlayed = SendEvent(pCopy, emote.Event.c_str());
         spdlog::debug("[EmoteService]: {} on player {}'s copy {:X}: {}", emote.Event.c_str(), cPlayerId, pCopy->formID, cPlayed);
+
+        // The copy is still in the player's last emote, which their own character left for this one: the copy's graph
+        // refuses a new idle there. It stands up first and plays the emote on the next frame.
+        if (!cPlayed && !emote.Stopped)
+        {
+            StopEmote(pCopy);
+            emote.Stopped = true;
+            ++itor;
+            continue;
+        }
 
         // One-off emotes are done with; poses are kept, for a new copy.
         if (!emote.Looping)

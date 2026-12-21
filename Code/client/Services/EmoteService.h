@@ -42,6 +42,7 @@ private:
         String Event{};
         bool Looping{};
         uint32_t PlayedOn{}; // form id of the copy it was played on, 0 while it waits
+        bool Stopped{};      // the copy refused it once (still in the last emote) and was sent back to standing
         std::chrono::steady_clock::time_point Received{};
     };
 
