@@ -18,6 +18,7 @@ import { ConnectPasswordComponent } from './components/connect-password/connect-
 import { DebugComponent } from './components/debug/debug.component';
 import { DisconnectComponent } from './components/disconnect/disconnect.component';
 import { DownedComponent } from './components/downed/downed.component';
+import { EmoteWheelComponent } from './components/emote-wheel/emote-wheel.component';
 import { DropdownOptionComponent } from './components/dropdown/dropdown-option.component';
 import { DropdownComponent } from './components/dropdown/dropdown.component';
 import { ErrorComponent } from './components/error/error.component';
@@ -60,6 +61,7 @@ import { TranslocoRootModule } from './transloco-root.module';
     DebugComponent,
     DisconnectComponent,
     DownedComponent,
+    EmoteWheelComponent,
     DropdownComponent,
     DropdownOptionComponent,
     ErrorComponent,

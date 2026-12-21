@@ -275,6 +275,17 @@ interface SkyrimTogether {
 
   off(event: 'fastTravelInvite' | 'fastTravelClosed', callback?: (...args: any[]) => void): void;
 
+  /** Open the emote wheel: page names, emotes as [event, label, page, holds a pose], and the pose held now ('' if none). */
+  on(event: 'emoteWheelOpen', callback: (categories: string[], emotes: [string, string, number, boolean][], pose: string) => void): void;
+
+  /** Close the emote wheel (the game closed the overlay, or G was tapped again). */
+  on(event: 'emoteWheelClose', callback: () => void): void;
+
+  /** G was let go after holding it: pick what is under the cursor. */
+  on(event: 'emoteWheelRelease', callback: () => void): void;
+
+  off(event: 'emoteWheelOpen' | 'emoteWheelClose' | 'emoteWheelRelease', callback?: (...args: any[]) => void): void;
+
   /** Remove listener from when the application is first initialized. */
   off(event: 'init', callback?: SkyrimTogetherTypes.InitCallback): void;
 
@@ -534,4 +545,13 @@ interface SkyrimTogether {
 
   /** Stay here. */
   fastTravelDecline(playerId: number): void;
+
+  /** Play an emote (its animation event) and close the wheel. */
+  emotePlay(event: string): void;
+
+  /** Stop the pose the player holds and close the wheel. */
+  emoteStop(): void;
+
+  /** Close the emote wheel without playing anything. */
+  emoteWheelClose(): void;
 }

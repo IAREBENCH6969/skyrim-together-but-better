@@ -39,6 +39,7 @@ private:
     void ProcessTradeMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs);
     void ProcessBloodlineMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs);
     void ProcessFastTravelMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs);
+    void ProcessEmoteMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs);
     void ProcessToggleDebugUI();
     void ProcessOpenPlayGuide();
     void SetUIVisible(bool aVisible) noexcept;

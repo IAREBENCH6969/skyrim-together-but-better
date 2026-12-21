@@ -20,6 +20,7 @@ import { Sound, SoundService } from '../../services/sound.service';
 import { TradeService } from '../../services/trade.service';
 import { BloodlineService } from '../../services/bloodline.service';
 import { FastTravelService } from '../../services/fast-travel.service';
+import { EmoteWheelService } from '../../services/emote-wheel.service';
 import { UiRepository } from '../../store/ui.repository';
 import { ChatComponent } from '../chat/chat.component';
 import { GroupComponent } from '../group/group.component';
@@ -53,6 +54,8 @@ export class RootComponent implements OnInit {
   menuOpen$ = this.client.openingMenuChange.asObservable();
   inGame$ = this.client.inGameStateChange.asObservable();
   active$ = this.client.activationStateChange.asObservable();
+  // The emote wheel uses the overlay without its menus and chat.
+  emoteWheel$ = this.emoteWheelService.wheel$.pipe(map(wheel => wheel !== null));
   connectionInProgress$ =
     this.client.isConnectionInProgressChange.asObservable();
   revealingInProgress$ = false;
@@ -73,6 +76,7 @@ export class RootComponent implements OnInit {
     private readonly bloodlineService: BloodlineService,
     // And for offers to join a party member who fast traveled.
     private readonly fastTravelService: FastTravelService,
+    private readonly emoteWheelService: EmoteWheelService,
     public readonly overlay: Overlay, // used for mockup
   ) {
     this.translocoService.setActiveLang(
@@ -103,7 +107,8 @@ export class RootComponent implements OnInit {
         if (
           this.client.inGameStateChange.getValue() &&
           state &&
-          !this.uiRepository.isViewOpen()
+          !this.uiRepository.isViewOpen() &&
+          !this.emoteWheelService.isOpen
         ) {
           setTimeout(() => this.chatComp.focus(), 100);
         }

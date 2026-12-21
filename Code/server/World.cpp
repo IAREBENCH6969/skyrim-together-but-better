@@ -23,6 +23,7 @@
 #include <Services/SkyBuildService.h>
 #include <Services/HearthfireService.h>
 #include <Services/RaceMenuService.h>
+#include <Services/EmoteService.h>
 
 #include <es_loader/ESLoader.h>
 
@@ -53,6 +54,7 @@ World::World()
     ctx().emplace<SkyBuildService>(*this, m_dispatcher);
     ctx().emplace<HearthfireService>(*this, m_dispatcher);
     ctx().emplace<RaceMenuService>(*this, m_dispatcher);
+    ctx().emplace<EmoteService>(*this, m_dispatcher);
 
     ESLoader::ESLoader loader;
     // emplace loaded mods into modscomponent.

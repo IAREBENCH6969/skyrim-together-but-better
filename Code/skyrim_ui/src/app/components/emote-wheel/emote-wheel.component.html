@@ -1,0 +1,87 @@
+@if (wheel) {
+  <div class="emote-backdrop" (click)="onWheelClick($event)"></div>
+  <div class="emote-wheel">
+    <div class="emote-tabs">
+      @for (category of wheel.categories; track category; let i = $index) {
+        <button
+          type="button"
+          class="emote-tab"
+          [class.active]="i === page"
+          (click)="setPage(i); $event.stopPropagation()"
+        >
+          {{ category }}
+        </button>
+      }
+    </div>
+    <svg
+      [attr.viewBox]="'0 0 ' + size + ' ' + size"
+      (click)="onWheelClick($event)"
+    >
+      <circle
+        class="ring"
+        [attr.cx]="center"
+        [attr.cy]="center"
+        [attr.r]="outer + 4"
+      ></circle>
+      @for (slice of slices; track trackSlice(i, slice); let i = $index) {
+        <g
+          class="slice"
+          [class.hovered]="hovered === i"
+          [class.posing]="slice.emote.event === wheel.pose"
+        >
+          <path [attr.d]="slice.path"></path>
+          <text [attr.x]="slice.labelX" [attr.y]="slice.labelY">
+            @for (line of slice.lines; track $index; let l = $index) {
+              <tspan
+                [attr.x]="slice.labelX"
+                [attr.dy]="
+                  l === 0 ? (slice.lines.length > 1 ? '-0.25em' : '0.35em') : '1.15em'
+                "
+              >
+                {{ line }}
+              </tspan>
+            }
+          </text>
+          @if (slice.emote.looping) {
+            <circle
+              class="loop-mark"
+              [attr.cx]="slice.labelX"
+              [attr.cy]="slice.labelY + (slice.lines.length > 1 ? 30 : 22)"
+              r="3"
+            ></circle>
+          }
+        </g>
+      }
+      <circle
+        class="hub"
+        [class.hovered]="hovered === -1 && pose"
+        [attr.cx]="center"
+        [attr.cy]="center"
+        [attr.r]="inner"
+      ></circle>
+      <text class="hub-title" [attr.x]="center" [attr.y]="center - 18">
+        {{ wheel.categories[page] }}
+      </text>
+      <text class="hub-label" [attr.x]="center" [attr.y]="center + 14">
+        @if (hoveredEmote) {
+          {{ hoveredEmote.label }}
+        } @else if (pose) {
+          {{ hovered === -1 ? 'Stop' : pose.label }}
+        } @else {
+          Emotes
+        }
+      </text>
+      <text class="hub-hint" [attr.x]="center" [attr.y]="center + 42">
+        @if (pose && !hoveredEmote) {
+          center: stop
+        } @else {
+          {{ page + 1 }} / {{ wheel.categories.length }}
+        }
+      </text>
+    </svg>
+    <div class="emote-help">
+      Mouse wheel or 1-{{ wheel.categories.length }}: page · Click or let go of
+      G: play · ● holds a pose until you move
+    </div>
+  </div>
+}

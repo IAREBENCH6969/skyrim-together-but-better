@@ -305,6 +305,48 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
     this.emit('fastTravelClosed', playerId, 'declined');
   }
 
+  // --- Emote wheel ---
+  private emotePose = '';
+
+  emotePlay(event: string): void {
+    console.log('emotePlay', event);
+    this.emotePose = ['IdleSitCrossLeggedEnter', 'IdleLuteStart'].includes(event) ? event : '';
+    this.emit('emoteWheelClose');
+  }
+
+  emoteStop(): void {
+    console.log('emoteStop');
+    this.emotePose = '';
+    this.emit('emoteWheelClose');
+  }
+
+  emoteWheelClose(): void {
+    this.emit('emoteWheelClose');
+  }
+
+  /** Browser preview of the emote wheel (a few emotes per page). */
+  mockEmoteWheel() {
+    const categories = ['Greetings', 'Gestures', 'Emotions', 'Music & dance', 'Sit & rest'];
+    const emotes: [string, string, number, boolean][] = [
+      ['IdleWave', 'Wave', 0, false],
+      ['IdleSalute', 'Salute', 0, false],
+      ['IdleSilentBow', 'Bow', 0, false],
+      ['IdleGetAttention', 'Get attention', 0, false],
+      ['IdleComeThisWay', 'Come this way', 0, false],
+      ['LooseDialogueResponsePositive', 'Nod yes', 0, false],
+      ['LooseDialogueResponseNegative', 'Shake head', 0, false],
+      ['IdleSurrender', 'Surrender', 0, true],
+      ['IdlePointClose', 'Point', 1, false],
+      ['OffsetArmsCrossedStart', 'Cross arms', 1, true],
+      ['IdleLaugh', 'Laugh', 2, false],
+      ['IdleLuteStart', 'Play lute', 3, true],
+      ['IdleCiceroDance1', 'Dance', 3, false],
+      ['IdleSitCrossLeggedEnter', 'Sit cross-legged', 4, true],
+      ['IdleLayDownEnter', 'Lie down', 4, true],
+    ];
+    this.emit('emoteWheelOpen', categories, emotes, this.emotePose);
+  }
+
   /** Browser preview: a party member fast traveled. */
   mockFastTravel(playerId: number, name = 'Lydia', destination = 'Whiterun') {
     this.emit('fastTravelInvite', playerId, name, destination);

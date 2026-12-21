@@ -6,6 +6,7 @@
 
 #include <Services/OverlayClient.h>
 #include <Services/TransportService.h>
+#include <Services/EmoteService.h>
 
 #include <Messages/SendChatMessageRequest.h>
 #include <Messages/TeleportRequest.h>
@@ -93,6 +94,8 @@ bool OverlayClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefR
             ProcessTradeMessage(eventName, eventArgs);
         else if (eventName.starts_with("fastTravel"))
             ProcessFastTravelMessage(eventName, eventArgs);
+        else if (eventName.starts_with("emote"))
+            ProcessEmoteMessage(eventName, eventArgs);
         else if (eventName.starts_with("bloodline"))
             ProcessBloodlineMessage(eventName, eventArgs);
         else if (eventName == "teleportToPlayer")
@@ -222,6 +225,22 @@ void OverlayClient::ProcessFastTravelMessage(const std::string& acEventName, Cef
             fastTravel.Join(cPlayerId);
         else if (acEventName == "fastTravelDecline")
             fastTravel.Decline(cPlayerId);
+    });
+}
+
+void OverlayClient::ProcessEmoteMessage(const std::string& acEventName, CefRefPtr<CefListValue> aEventArgs)
+{
+    const String cEvent = aEventArgs->GetSize() > 0 ? String(aEventArgs->GetString(0).ToString()) : String();
+
+    // Emotes play animations and the wheel toggles the overlay, so run on the game thread.
+    World::Get().GetRunner().Queue([acEventName, cEvent]() {
+        auto& emotes = World::Get().ctx().at<EmoteService>();
+        if (acEventName == "emotePlay")
+            emotes.Play(cEvent);
+        else if (acEventName == "emoteStop")
+            emotes.Stop();
+        else if (acEventName == "emoteWheelClose")
+            emotes.CloseWheel();
     });
 }
 

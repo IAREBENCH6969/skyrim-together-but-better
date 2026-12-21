@@ -63,6 +63,7 @@ enum ClientOpcode : unsigned char
     kSkyBuildRequest,
     kHearthfireRequest,
     kRaceMenuRequest,
+    kEmoteRequest,
     kClientOpcodeMax
 };
 
@@ -133,5 +134,6 @@ enum ServerOpcode : unsigned char
     kNotifySkyBuild,
     kNotifyHearthfire,
     kNotifyRaceMenu,
+    kNotifyEmote,
     kServerOpcodeMax
 };

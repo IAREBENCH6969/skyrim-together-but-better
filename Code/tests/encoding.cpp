@@ -20,6 +20,8 @@
 #include <Messages/NotifyBloodline.h>
 #include <Messages/RideRequest.h>
 #include <Messages/NotifyRide.h>
+#include <Messages/EmoteRequest.h>
+#include <Messages/NotifyEmote.h>
 #include <Messages/FastTravelRequest.h>
 #include <Messages/NotifyFastTravel.h>
 #include <Messages/NotifyTrade.h>
@@ -1137,5 +1139,51 @@ TEST_CASE("Map marker messages", "[encoding.packets]")
         REQUIRE(recvMessage.Players.size() == 2);
         REQUIRE(recvMessage.Players[1].Inside);
         REQUIRE(recvMessage.Players[1].ColorIndex == 11);
+    }
+}
+
+TEST_CASE("Emote messages", "[encoding.packets]")
+{
+    {
+        Buffer buff(200);
+        EmoteRequest sendMessage, recvMessage;
+        sendMessage.Event = "IdleSitCrossLeggedEnter";
+        sendMessage.Looping = true;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+    }
+    {
+        // Stopping: no event.
+        Buffer buff(200);
+        NotifyEmote sendMessage, recvMessage;
+        sendMessage.PlayerId = 70000;
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+        REQUIRE(recvMessage.Event.empty());
+        REQUIRE(recvMessage.PlayerId == 70000);
+    }
+    {
+        Buffer buff(200);
+        NotifyEmote sendMessage, recvMessage;
+        sendMessage.PlayerId = 3;
+        sendMessage.Event = "IdleWave";
+        Buffer::Writer writer(&buff);
+        sendMessage.Serialize(writer);
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8);
+        recvMessage.DeserializeRaw(reader);
+        REQUIRE(sendMessage == recvMessage);
+        REQUIRE(!recvMessage.Looping);
     }
 }

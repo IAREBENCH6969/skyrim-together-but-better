@@ -417,6 +417,26 @@ LRESULT CALLBACK InputService::WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
     return 0;
 }
 
+void InputService::SetOverlayActive(bool aActive) noexcept
+{
+    if (!s_pOverlay)
+        return;
+
+    const auto pApp = s_pOverlay->GetOverlayApp();
+    if (!pApp)
+        return;
+
+    const auto pClient = pApp->GetClient();
+    if (!pClient)
+        return;
+
+    const auto pRenderer = pClient->GetOverlayRenderHandler();
+    if (!pRenderer || !s_pOverlay->GetInGame() || s_pOverlay->GetActive() == aActive)
+        return;
+
+    SetUIActive(*s_pOverlay, pRenderer, aActive);
+}
+
 InputService::InputService(OverlayService& aOverlay) noexcept
 {
     s_pOverlay = &aOverlay;

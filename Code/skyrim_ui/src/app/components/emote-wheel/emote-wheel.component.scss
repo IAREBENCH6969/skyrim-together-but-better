@@ -1,0 +1,166 @@
+@use 'env';
+
+// A dark, translucent wheel in the overlay's colors, in the middle of the screen; the game stays visible around it.
+
+$pale: #f0ece0;
+$gold: #d8c08a;
+$dark: rgba(10, 10, 12, 0.72);
+$shadow: 0 0 6px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.9);
+
+:host {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.emote-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  background: radial-gradient(circle at center, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0) 60%);
+}
+
+.emote-wheel {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(70vh, 90vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+  color: $pale;
+  text-shadow: $shadow;
+  animation: appear 150ms ease-out;
+}
+
+.emote-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem;
+  pointer-events: auto;
+}
+
+.emote-tab {
+  padding: 0.2rem 0.6rem;
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+  color: $pale;
+  background: $dark;
+  border: 1px solid rgba(216, 192, 138, 0.35);
+  border-radius: 2px;
+  cursor: pointer;
+
+  &.active {
+    color: #1a1610;
+    background: $gold;
+    text-shadow: none;
+  }
+}
+
+svg {
+  width: 100%;
+  height: auto;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ring {
+  fill: none;
+  stroke: rgba(216, 192, 138, 0.45);
+  stroke-width: 1.5;
+}
+
+.slice {
+  path {
+    fill: $dark;
+    stroke: rgba(216, 192, 138, 0.25);
+    stroke-width: 1;
+    transition: fill 80ms;
+  }
+
+  text {
+    fill: $pale;
+    font-size: 17px;
+    text-anchor: middle;
+    pointer-events: none;
+  }
+
+  .loop-mark {
+    fill: $gold;
+  }
+
+  &.posing path {
+    stroke: $gold;
+    stroke-width: 2;
+  }
+
+  &.hovered {
+    path {
+      fill: rgba(216, 192, 138, 0.85);
+    }
+
+    text {
+      fill: #1a1610;
+    }
+
+    .loop-mark {
+      fill: #1a1610;
+    }
+  }
+}
+
+.hub {
+  fill: rgba(5, 5, 6, 0.85);
+  stroke: rgba(216, 192, 138, 0.6);
+  stroke-width: 1.5;
+
+  &.hovered {
+    fill: rgba(120, 30, 25, 0.9);
+  }
+}
+
+.hub-title,
+.hub-label,
+.hub-hint {
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.hub-title {
+  fill: $gold;
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.hub-label {
+  fill: $pale;
+  font-size: 24px;
+}
+
+.hub-hint {
+  fill: rgba(240, 236, 224, 0.6);
+  font-size: 13px;
+}
+
+.emote-help {
+  font-size: 0.8rem;
+  opacity: 0.8;
+  text-align: center;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
