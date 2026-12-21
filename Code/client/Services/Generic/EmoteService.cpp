@@ -36,6 +36,8 @@ constexpr int kMoveKeys[] = {'W', 'A', 'S', 'D', VK_SPACE};
 // A copy of a player plays their emote once its queued movement has played out (so a late "stop walking" doesn't cut
 // the emote short), or after this long at most.
 constexpr auto kRemoteWaitMax = 1s;
+// Frames an emote the graph refused is tried again after standing up (about a quarter of a second).
+constexpr uint32_t kPendingTries = 15;
 
 // Back to standing, and drop anything an offset idle put in the hands (crossed arms, bound hands).
 constexpr const char* kStopEvents[] = {"OffsetStop", "IdleForceDefaultState"};
@@ -253,6 +255,7 @@ void EmoteService::OnUpdate(const UpdateEvent&) noexcept
     else if (cPressed && PlayerIsInGame())
         OpenWheel();
 
+    PlayPendingEmote();
     UpdateLocalEmote();
     PlayRemoteEmotes();
 }
@@ -321,17 +324,62 @@ void EmoteService::Play(const String& acEvent) noexcept
         m_pPose = nullptr;
     }
 
+    m_pPending = nullptr;
     if (!SendEvent(pPlayer, cpEmote->Event))
     {
-        spdlog::info("[EmoteService]: {} refused by the behavior graph (weapon drawn: {})", cpEmote->Event, pPlayer->actorState.IsWeaponDrawn());
-        Utils::ShowHudMessage(pPlayer->actorState.IsWeaponDrawn() ? "Put your weapon away to do that" : "You can't do that right now");
+        // Weapon out: the idle can't play, say why.
+        if (pPlayer->actorState.IsWeaponDrawn())
+        {
+            spdlog::info("[EmoteService]: {} refused by the behavior graph (weapon drawn)", cpEmote->Event);
+            Utils::ShowHudMessage("Put your weapon away to do that");
+            return;
+        }
+        // Most often the last emote is still playing and the graph won't leave it for a new idle: stand up first and
+        // play the new one on the next frame (see PlayPendingEmote).
+        StopEmote(pPlayer);
+        m_pPending = cpEmote;
+        m_pendingTries = 0;
         return;
     }
 
-    spdlog::info("[EmoteService]: playing {} ({})", cpEmote->Event, cpEmote->Label);
-    if (cpEmote->Looping)
+    Started(cpEmote);
+}
+
+void EmoteService::PlayPendingEmote() noexcept
+{
+    if (!m_pPending)
+        return;
+
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    const Emote* cpEmote = m_pPending;
+    if (!pPlayer)
     {
-        m_pPose = cpEmote;
+        m_pPending = nullptr;
+        return;
+    }
+
+    if (SendEvent(pPlayer, cpEmote->Event))
+    {
+        spdlog::info("[EmoteService]: {} played after standing up ({} frames)", cpEmote->Event, m_pendingTries + 1);
+        m_pPending = nullptr;
+        Started(cpEmote);
+        return;
+    }
+
+    if (++m_pendingTries < kPendingTries)
+        return;
+
+    spdlog::info("[EmoteService]: {} refused by the behavior graph, even after standing up", cpEmote->Event);
+    Utils::ShowHudMessage("You can't do that right now");
+    m_pPending = nullptr;
+}
+
+void EmoteService::Started(const Emote* acpEmote) noexcept
+{
+    spdlog::info("[EmoteService]: playing {} ({})", acpEmote->Event, acpEmote->Label);
+    if (acpEmote->Looping)
+    {
+        m_pPose = acpEmote;
         m_poseStart = std::chrono::steady_clock::now();
         m_moveKeyWasDown = true; // a key held right now doesn't count until it's let go
     }
@@ -339,8 +387,8 @@ void EmoteService::Play(const String& acEvent) noexcept
     if (m_transport.IsOnline())
     {
         EmoteRequest request;
-        request.Event = cpEmote->Event;
-        request.Looping = cpEmote->Looping;
+        request.Event = acpEmote->Event;
+        request.Looping = acpEmote->Looping;
         m_transport.Send(request);
     }
 }
@@ -354,6 +402,7 @@ void EmoteService::Stop() noexcept
         return;
 
     StopEmote(pPlayer);
+    m_pPending = nullptr;
     if (m_pPose)
         spdlog::info("[EmoteService]: stopped {}", m_pPose->Event);
     m_pPose = nullptr;

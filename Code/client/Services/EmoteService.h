@@ -51,6 +51,8 @@ private:
     void OnNotifyEmote(const NotifyEmote& acMessage) noexcept;
 
     void OpenWheel() noexcept;
+    void PlayPendingEmote() noexcept;
+    void Started(const Emote* acpEmote) noexcept;
     void UpdateLocalEmote() noexcept;
     void PlayRemoteEmotes() noexcept;
     [[nodiscard]] Actor* CopyOf(uint32_t aPlayerId, bool& aBusy) const noexcept;
@@ -68,6 +70,10 @@ private:
     const Emote* m_pPose{};
     std::chrono::steady_clock::time_point m_poseStart{};
     bool m_moveKeyWasDown{};
+
+    // An emote the graph refused while the last one still played: tried again for a few frames.
+    const Emote* m_pPending{};
+    uint32_t m_pendingTries{};
 
     Map<uint32_t, RemoteEmote> m_remote; // player id -> what they play
 
